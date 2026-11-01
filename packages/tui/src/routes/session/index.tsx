@@ -24,6 +24,8 @@ import { useInlineMath } from "../../ui/inline-math"
 import { useTuiPaths, useTuiTerminalEnvironment } from "../../context/runtime"
 import { Spinner, SPINNER_FRAMES } from "../../component/spinner"
 import { PatchDiff } from "../../component/patch-diff"
+import { PatchPreview, streamingPatch } from "../../component/patch-preview"
+import { WritePreview, streamingWrite } from "../../component/write-preview"
 import { useTheme, useThemes } from "../../context/theme"
 import {
   BoxRenderable,
@@ -3874,8 +3876,11 @@ function Write(props: ToolProps) {
   const theme = useTheme()
   const { currentSyntax: syntax } = useThemes()
   const pathFormatter = usePathFormatter()
+  const input = createMemo(() =>
+    props.part.state.status === "streaming" ? streamingWrite(props.part.state.input) : props.input,
+  )
   const code = createMemo(() => {
-    return stringValue(props.input.content) ?? ""
+    return stringValue(input().content) ?? ""
   })
 
   return (
@@ -3895,6 +3900,17 @@ function Write(props: ToolProps) {
             />
           </line_number>
           <Diagnostics diagnostics={props.metadata.diagnostics} filePath={stringValue(props.input.path) ?? ""} />
+        </BlockTool>
+      </Match>
+      <Match when={props.part.state.status === "streaming" || props.part.state.status === "running"}>
+        <BlockTool
+          path={{ label: "Writing", value: pathFormatter.format(stringValue(input().path)) }}
+          part={props.part}
+          spinner
+        >
+          <Show when={code()}>
+            <WritePreview text={code()} colors={{ text: theme.text.base, textMuted: theme.text.muted }} />
+          </Show>
         </BlockTool>
       </Match>
       <Match when={true}>
@@ -4265,6 +4281,11 @@ function ApplyPatch(props: ToolProps) {
   const theme = useTheme()
   const pathFormatter = usePathFormatter()
   const files = createMemo(() => parseApplyPatchFiles(props.metadata.files))
+  const patch = createMemo(() => {
+    if (props.part.state.status === "streaming") return streamingPatch(props.part.state.input)
+    if (props.part.state.status === "running") return stringValue(props.input.patchText) ?? ""
+    return ""
+  })
   const targets = createMemo(() => {
     const patch = stringValue(props.input.patchText)
     if (!patch) return []
@@ -4323,7 +4344,19 @@ function ApplyPatch(props: ToolProps) {
           spinner={props.part.state.status === "streaming" || props.part.state.status === "running"}
           headerColor={props.part.state.status === "error" ? theme.text.feedback.error.base : undefined}
           errorColor={props.part.state.status === "error" ? theme.text.muted : undefined}
-        />
+        >
+          <Show when={patch()}>
+            <PatchPreview
+              text={patch()}
+              colors={{
+                text: theme.text.base,
+                textMuted: theme.text.muted,
+                diffAdded: theme.diff.text.added,
+                diffRemoved: theme.diff.text.removed,
+              }}
+            />
+          </Show>
+        </BlockTool>
       </Match>
     </Switch>
   )
