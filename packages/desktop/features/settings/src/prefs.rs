@@ -291,7 +291,7 @@ impl Default for Sounds {
             permissions: on("staplebops-02"),
             questions: on("staplebops-05"),
             errors: on("nope-03"),
-            interface: true,
+            interface: false,
         }
     }
 }
@@ -322,7 +322,7 @@ impl Sounds {
             permissions: read("permissions", &d.permissions),
             questions: read("questions", &d.questions),
             errors: read("errors", &d.errors),
-            interface: v["interfaceEnabled"].as_bool().unwrap_or(true),
+            interface: v["interfaceEnabled"].as_bool().unwrap_or(d.interface),
         }
     }
 }
