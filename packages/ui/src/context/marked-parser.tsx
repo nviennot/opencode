@@ -53,7 +53,12 @@ const inlineDollarMathRegex =
 
 const inlineParenMathRegex = /^\\\(((?:\\.|[^\\\n])*?)\\\)/
 
+// Stop at another opener so an unfinished formula cannot swallow the next one.
+const inlineBracketMathRegex = /^\\\[((?:\\(?!\[)[^]|[^\\])+?)\\\]/
+
 const blockMathRegex = /^(\${1,2})\n((?:\\[^]|[^\\])+?)\n\1(?:\n|$)/
+
+const blockBracketMathRegex = /^ {0,3}\\\[[ \t]*\n((?:\\(?!\[)[^]|[^\\])+?)\n[ \t]*\\\][ \t]*(?:\n|$)/
 
 const mathFenceLanguages = new Set(["latex", "math"])
 
@@ -107,25 +112,20 @@ function mathExtension(render: (token: Tokens.Generic) => string): MarkedExtensi
         renderer: render,
       },
       {
-        name: "inlineParenKatex",
+        name: "inlineTexKatex",
         level: "inline",
-        start(src) {
-          const index = src.indexOf("\\(")
-
-          if (index === -1) return
-
-          return index
-        },
+        // Marked already stops inline text at a backslash.
         tokenizer(src) {
-          const match = src.match(inlineParenMathRegex)
+          const displayMode = src.startsWith("\\[")
+          const match = src.match(displayMode ? inlineBracketMathRegex : inlineParenMathRegex)
 
           if (!match) return
 
           return {
-            type: "inlineParenKatex",
+            type: "inlineTexKatex",
             raw: match[0],
             text: match[1].trim(),
-            displayMode: false,
+            displayMode,
           }
         },
         renderer: render,
@@ -134,6 +134,11 @@ function mathExtension(render: (token: Tokens.Generic) => string): MarkedExtensi
         name: "blockKatex",
         level: "block",
         tokenizer(src) {
+          // Claim standalone displays before Markdown can turn lines of TeX into headings or lists.
+          const bracket = src.match(blockBracketMathRegex)
+
+          if (bracket) return { type: "blockKatex", raw: bracket[0], text: bracket[1].trim(), displayMode: true }
+
           const match = src.match(blockMathRegex)
 
           if (!match) return

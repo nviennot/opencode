@@ -31,6 +31,41 @@ test("renders inline and block math", async () => {
   expect(await parser.parse("$$\nx^2\n$$\n")).toContain('<span class="katex-display">')
 })
 
+test("renders a bracketed fraction between prose and a table", async () => {
+  const formula = String.raw`\text{HP value}=\frac{\text{median shop price}}{10}\times m`
+
+  const html = await parser.parse(
+    `Value:\n\n\\[\n${formula}\n\\]\n\n| Multiplier | Common |\n|---|---|\n| 0.8 | 4 HP |`,
+  )
+
+  expect(html).toStartWith('<p>Value:</p>\n<span class="katex-display">')
+  expect(html).toContain("<mfrac>")
+  expect(html).toContain(`<annotation encoding="application/x-tex">${formula}</annotation>`)
+  expect(html).toContain("<table>")
+})
+
+test.each(["\\[x^2\\]", "Value: \\[x^2\\].", "Value:\n\\[\nx^2\n\\]", "\\[\nx\n= y\n\\]"])(
+  "renders bracketed display math: %s",
+  async (text) => {
+    expect(parseSmallMarkdown(text)).toBeUndefined()
+    expect(await parser.parse(text)).toContain('<span class="katex-display">')
+  },
+)
+
+test("an unfinished bracket formula leaves the next display intact", async () => {
+  const html = await parser.parse("\\[unfinished \\[x^2\\]")
+
+  expect(html).toContain("[unfinished ")
+  expect(html).toContain('<annotation encoding="application/x-tex">x^2</annotation>')
+})
+
+test.each(["`\\[x\\]`", "```text\n\\[\nx\n\\]\n```", "\\\\[x\\\\]", "\\[\nx", "[x](url)"])(
+  "leaves code, escapes, unfinished math and links alone: %s",
+  async (text) => {
+    expect(await parser.parse(text)).not.toContain("katex")
+  },
+)
+
 test.each([
   "Energy is $E = mc^2$.",
   "因此 $x^2$ 是正数",
