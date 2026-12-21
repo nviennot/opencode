@@ -4248,6 +4248,31 @@ describe("SessionRunnerLLM", () => {
     })
   })
 
+  scenario("resets the session transport before continuing from a summary after a tool call", function* (s) {
+    yield* s.llm.push(TestLLM.text("Ready", "ready"))
+    yield* s.runPrompt("Start work")
+    const hooks = yield* PluginHooks.Service
+    const closed: Session.ID[][] = []
+    yield* hooks.register("session", "context", () =>
+      Effect.sync(() => {
+        closed.push([...s.closedTransports])
+      }),
+    )
+    yield* s.llm.push(
+      TestLLM.complete(
+        { reason: "tool-calls", usage: { inputTokens: 199_000, nonCachedInputTokens: 199_000, outputTokens: 10 } },
+        StreamEvent.toolCall({ id: "call-before-summary", name: "echo", input: { text: "done" } }),
+      ),
+      TestLLM.text("## Objective\n- Continue work", "summary"),
+      TestLLM.text("Finished", "continued"),
+    )
+    yield* s.runPrompt("Echo then continue")
+
+    expect(s.executions).toEqual(["done"])
+    expect(userTexts(s.requests[3])[0]).toContain("[Tool result]: done")
+    expect(closed).toEqual([[], [sessionID]])
+  })
+
   scenario("records step hook messages after an automatic compaction, without compacting again", function* (s) {
     const store = yield* SessionStore.Service
     const hooks = yield* PluginHooks.Service
@@ -4311,6 +4336,7 @@ describe("SessionRunnerLLM", () => {
     expect(JSON.stringify(s.requests[2].messages)).toContain("first")
     const installed = (yield* s.messages).filter((message) => message.type === "compaction")
     expect(installed).toMatchObject([{ status: "completed", reason: "auto", native: { messages: expect.any(Array) } }])
+    expect(s.closedTransports).toEqual([])
     // New input without a post-checkpoint usage anchor must not retrigger compaction.
     yield* s.llm.push(TestLLM.textWithUsage("Measured", "measured", 10_000))
     yield* s.runPrompt("Third real request")
@@ -4394,6 +4420,7 @@ describe("SessionRunnerLLM", () => {
 
     expect(s.requests).toHaveLength(1)
     expect(s.requests[0]?.maxTokens).toBe(50)
+    expect(s.closedTransports).toEqual([])
     expect(yield* s.context).toContainEqual(
       expect.objectContaining({
         type: "compaction",

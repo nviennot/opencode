@@ -30,6 +30,7 @@ import { SessionHistory } from "./history.js"
 import type { SessionMessage } from "./message.js"
 import type { SessionSchema } from "./schema.js"
 import { SessionModelRequest } from "./model-request.js"
+import { SessionModelTransport } from "./model-transport.js"
 import { SessionRunnerModel } from "./runner/model.js"
 import { SessionRunnerRetry } from "./runner/retry.js"
 import { toLLMMessages } from "./runner/to-llm-message.js"
@@ -265,6 +266,7 @@ export const layer = Layer.effect(
     const models = yield* SessionRunnerModel.Service
     const db = (yield* Database.Service).db
     const requests = yield* SessionModelRequest.Service
+    const transport = yield* SessionModelTransport.Service
     const store = yield* SessionStore.Service
 
     const scope = yield* Scope.Scope
@@ -990,6 +992,9 @@ export const layer = Layer.effect(
       const listed = Object.fromEntries(Object.entries(lists).filter(([, items]) => items.length > 0))
       const metadata = Object.keys(listed).length > 0 ? { ...listed, ...outcome.metadata } : outcome.metadata
 
+      // A text summary replaces tool calls and results with prose. The old WebSocket can still expect
+      // the last call's output, even when the next request sends the whole new conversation.
+      if (outcome.native === undefined) yield* transport.close(sessionID)
       yield* bus.publish(
         SessionEvent.Compaction.Ended,
         {
@@ -1036,6 +1041,7 @@ export const node = makeLocationNode({
     aiClient,
     Model.node,
     SessionModelRequest.node,
+    SessionModelTransport.node,
     SessionRunnerModel.node,
     SessionStore.node,
   ],
