@@ -12,11 +12,14 @@ git archive e63e5a4b3f7fc50141c86d60fd38583e6d7026c5 | tar -x -C "$source_dir"
 git diff ec05a93915^ ec05a93915 -- 'packages/ui/src/context/*.tsx' | git apply --directory="$source_dir"
 git apply --directory="$source_dir" script/phone-web/timeline.patch
 git apply --directory="$source_dir" script/phone-web/compact.patch
+git apply --directory="$source_dir" script/phone-web/tabs.patch
+git apply --directory="$source_dir" script/phone-web/session-stack.patch
 
 (
   cd "$source_dir"
   bun install --frozen-lockfile --ignore-scripts --filter '@opencode/app' --filter '@opencode/lab'
   (cd packages/session-ui && bun run typecheck)
+  (cd packages/app && bun test src/shell/titlebar/mobile-tabs-machine.test.ts)
   (cd packages/app && OPENCODE_CHANNEL=dev bun run build)
 )
 # Leave the running client alone until the new build has been reviewed.

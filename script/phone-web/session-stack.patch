@@ -1,0 +1,1171 @@
+--- a/packages/app/src/shell/titlebar/titlebar.tsx
++++ b/packages/app/src/shell/titlebar/titlebar.tsx
+@@ -39,14 +39,10 @@
+ import { readSessionTabsRemovedDetail, SESSION_TABS_REMOVED_EVENT } from "@/shell/titlebar/session-events"
+ import { useGlobal } from "@/runtime/server/runtime"
+ import { ServerConnection, useServers } from "@/runtime/server/registry"
+-import { tabHref, tabKey, useTabs, type Tab } from "@/shell/tabs/tabs"
++import { tabHref, tabKey, useTabs, type DraftTab, type Tab } from "@/shell/tabs/tabs"
+ import type { ComposerState } from "@/composer/persistence"
+ import "./titlebar.css"
+ import { MobileDrawer, MobileDrawerContent, MobileDrawerLabel, MobileDrawerTrigger } from "@/shell/mobile-drawer"
+-import { sessionTabTitle } from "./tab-title"
+-import { SessionTabAvatarView } from "@/shell/layout/session-tab-avatar"
+-import { useSessionTabAvatarState } from "@/shell/layout/project-avatar-state"
+-import { ActivityRing } from "@opencode/ui/activity-ring"
+ import { RecentlyClosedTabsMenu } from "./recently-closed-tabs-menu"
+ import { SidebarAction, useSidebarHomeLabel } from "./sidebar-action"
+ import { useSettingsCommand, useSettingsDialog } from "@/settings/command"
+@@ -202,13 +198,10 @@
+         "order-last": bottom(),
+       }}
+       style={{
+-        height:
+-          platform.platform === "web"
+-            ? bottom()
+-              ? "calc(28px + max(8px, var(--shell-safe-area-bottom, var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)))))"
+-              : mobileTop()
+-                ? `calc(28px + ${mobileTopClearance} + env(safe-area-inset-top, 0px))`
+-                : "calc(28px + max(8px, env(safe-area-inset-top, 0px)))"
++        height: mobile()
++          ? "auto"
++          : platform.platform === "web"
++            ? "calc(28px + max(8px, env(safe-area-inset-top, 0px)))"
+             : undefined,
+         "padding-top": bottom()
+           ? "0px"
+@@ -258,7 +251,6 @@
+             const tabsStoreActions = tabs
+
+             const routeSync = createRouteTabSync()
+-            const preparing = routeSync.preparing
+             const session = routeSync.session
+             const currentTab = routeSync.currentTab
+             createNavigationSwitch(currentTab)
+@@ -657,36 +649,34 @@
+               })
+             })
+
+-            // The current tab's project avatar stays put; while it works, its activity ring shows beside the tab count.
+-            const currentStatus = useSessionTabAvatarState(
+-              () => currentTab()?.server,
+-              () => session()?.id ?? "",
+-              () => true,
+-            )
+-
+-            const currentProject = createMemo(() => {
++            // One draft occupies the bottom row even when the user switches projects.
++            const mobileDraft = createMemo(() => {
++              if (!mobile()) return
+               const tab = currentTab()
+-              const value = session()
++              if (tab?.type === "draft") return tab
++              const directory = tab
++                ? (session()?.location.directory ?? tabs.pendingSession(tab.server, tab.sessionId)?.draft.directory)
++                : undefined
+
+-              if (!tab || !value) return
++              const drafts = tabs.visible.filter((item): item is DraftTab => item.type === "draft")
+
+-              return global.serverCtx(tab.server)?.projects.forSession(value)
++              return (
++                drafts.findLast((item) => item.server === tab?.server && item.directory === directory) ?? drafts.at(-1)
++              )
+             })
+
+-            const currentTitle = () => {
+-              const tab = currentTab()
++            // The drawer still lists every saved draft. Only the compact header collapses them.
++            const stackTabs = createMemo(() => {
++              if (!mobile()) return []
++              const draft = mobileDraft()
+
+-              if (!tab) return language.t("home.title")
++              return tabs.visible.filter((item) => item.type === "session" || item === draft)
++            })
+
+-              if (tab.type === "draft") return language.t("session.tab.session")
+-              const value = session()
++            // Reuse the same strip in both places so tabs have one set of shortcuts and background subscriptions.
++            let stack!: HTMLDivElement
++            let drawer!: HTMLDivElement
+
+-              return sessionTabTitle(
+-                value ? value.title : tabs.info[tabKey(tab)]?.title,
+-                language.t("session.tab.session"),
+-              )
+-            }
+-
+             createEffect(on(path, (path) => dispatchMobileTabs({ type: "route.changed", path }), { defer: true }))
+             createEffect(
+               on(mobile, (value) => dispatchMobileTabs({ type: "viewport.changed", mobile: value }), { defer: true }),
+@@ -801,8 +791,9 @@
+                     return (
+                       <div
+                         ref={titlebarRow}
+-                        class="h-full flex-1 overflow-hidden flex flex-row items-center gap-1.5 px-2 md:pe-3"
++                        class="flex-1 overflow-hidden flex flex-row items-center gap-1.5 px-2 md:pe-3"
+                         classList={{
++                          "h-full": !mobile(),
+                           "pt-[max(0px,calc(8px-env(safe-area-inset-top,0px)))]":
+                             !bottom() && !windows() && !mobileTop(),
+                           "pb-[max(0px,calc(8px-var(--shell-safe-area-bottom,var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px)))))]":
+@@ -836,67 +827,53 @@
+                           fallback={
+                             <MobileDrawer
+                               open={mobileTabsOpen()}
++                              returnFocus={() =>
++                                stack?.querySelector<HTMLElement>(
++                                  '[data-titlebar-tab][data-active="true"] [data-titlebar-tab-link]',
++                                ) ?? undefined
++                              }
+                               onOpenChange={(open) => dispatchMobileTabs({ type: "drawer.changed", open })}
+                               onContentPresentChange={(present) =>
+                                 dispatchMobileTabs({ type: "content.present", present })
+                               }
+                             >
+-                              <MobileDrawerTrigger
+-                                data-slot="mobile-tabs-trigger"
+-                                class="flex h-7 min-w-0 flex-1 items-center gap-2 rounded-[6px] px-2 text-[13px] leading-4 text-v2-text-text-base focus-visible:-outline-offset-2 [app-region:no-drag]"
+-                                aria-label={language.t("titlebar.tabs")}
+-                              >
+-                                <Show when={currentTab()} fallback={<Icon name="sessions-stack" class="shrink-0" />}>
+-                                  {(tab) => (
+-                                    <span
+-                                      data-slot="project-avatar-slot"
+-                                      class="flex size-4 shrink-0 items-center justify-center"
+-                                    >
+-                                      <Show
+-                                        when={session()}
+-                                        fallback={
+-                                          tab().type === "draft" ? (
+-                                            <Icon name="edit" />
+-                                          ) : (
+-                                            <span
+-                                              class="block size-4 rounded-[3px] border border-v2-border-border-muted"
+-                                              aria-hidden="true"
+-                                            />
+-                                          )
+-                                        }
+-                                      >
+-                                        {(value) => (
+-                                          <SessionTabAvatarView
+-                                            project={currentProject()}
+-                                            directory={value().location.directory}
+-                                            unread={currentStatus.unread() && !currentStatus.loading()}
+-                                          />
+-                                        )}
+-                                      </Show>
+-                                    </span>
+-                                  )}
+-                                </Show>
+-                                <span
+-                                  data-slot="mobile-tab-title"
+-                                  dir="auto"
+-                                  class="min-w-0 flex-1 truncate text-start"
++                              <div
++                                ref={stack}
++                                data-slot="mobile-session-stack"
++                                class="min-w-0 flex-1"
++                                data-mobile-tabs
++                                style={{ "--tab-count": stackTabs().length + (mobileDraft() ? 0 : 1) }}
++                              />
++                              <Show when={!currentTab()}>
++                                <MobileDrawerTrigger
++                                  data-slot="mobile-tabs-trigger"
++                                  class="flex h-11 shrink-0 items-center justify-center rounded-[6px] px-3 text-[13px] font-medium text-v2-text-text-base focus-visible:-outline-offset-2 [app-region:no-drag]"
+                                 >
+-                                  {currentTitle()}
+-                                </span>
+-                                <Show when={preparing() || currentStatus.loading()}>
+-                                  <ActivityRing />
+-                                </Show>
+-                                <span class="shrink-0 text-v2-text-text-muted">{tabs.visible.length}</span>
+-                              </MobileDrawerTrigger>
++                                  {language.t("titlebar.tabs")}
++                                </MobileDrawerTrigger>
++                              </Show>
+                               <MobileDrawerContent>
+                                 <MobileDrawerLabel class="sr-only">{language.t("titlebar.tabs")}</MobileDrawerLabel>
+                                 <div data-slot="mobile-tabs-drawer" data-corvu-no-drag>
+-                                  <div data-slot="mobile-tabs-drawer-list">
++                                  <div ref={drawer} data-slot="mobile-tabs-drawer-list" data-mobile-tabs />
++                                  <Portal mount={mobileTabsOpen() ? drawer : stack}>
+                                     <TitlebarTabStrip
++                                      mobile={{
++                                        host: mobileTabsOpen() ? "drawer" : "stack",
++                                        draft: mobileDraft(),
++                                        onNew: () => {
++                                          openNewTab()
++                                          closeMobileTabs()
++                                        },
++                                      }}
+                                       orientation="vertical"
+-                                      tabs={tabs.visible}
++                                      tabs={mobileTabsOpen() ? tabs.visible : stackTabs()}
+                                       currentTab={currentTab()}
+                                       onNavigate={(tab) => {
++                                        if (tab === currentTab() && !mobileTabsOpen()) {
++                                          dispatchMobileTabs({ type: "drawer.changed", open: true })
++                                          return
++                                        }
+                                         tabs.select(tab)
+                                         closeMobileTabs()
+                                       }}
+@@ -913,19 +890,7 @@
+                                       onCloseTabs={(items, keep) => tabsStoreActions.closeTabs(items.map(tabKey), keep)}
+                                       onReorder={(keys) => tabsStoreActions.reorder(keys)}
+                                     />
+-                                  </div>
+-                                  <button
+-                                    type="button"
+-                                    data-action="mobile-tabs-new-session"
+-                                    class="flex h-7 w-full shrink-0 items-center gap-2 rounded-[6px] px-2 text-[13px] leading-4 text-v2-text-text-base hover:bg-v2-background-bg-layer-02 focus-visible:-outline-offset-2"
+-                                    onClick={() => {
+-                                      openNewTab()
+-                                      closeMobileTabs()
+-                                    }}
+-                                  >
+-                                    <Icon name="plus" />
+-                                    {language.t("command.session.new")}
+-                                  </button>
++                                  </Portal>
+                                   <div class="flex shrink-0 flex-col gap-1 border-t border-v2-border-border-muted pt-2">
+                                     <button
+                                       type="button"
+--- a/packages/app/src/shell/titlebar/titlebar.css
++++ b/packages/app/src/shell/titlebar/titlebar.css
+@@ -41,7 +41,23 @@
+     var(--v2-background-bg-layer-02);
+ }
+
+-/* Keep the strip mounted for tab shortcuts and session metadata while collapsed. */
++[data-slot="mobile-session-stack"] {
++  /* Reserve up to five rows, including the pinned draft or New session action. */
++  --mobile-tab-height: 26px;
++  height: min(30dvh, calc(min(var(--tab-count), 5) * var(--mobile-tab-height)));
++  display: flex;
++  flex-direction: column;
++}
++
++[data-slot="mobile-session-stack"] [data-titlebar-tab-list][data-orientation="vertical"] {
++  gap: 0;
++}
++
++/* The portal wrapper lets the tab scroller shrink inside either host. */
++[data-mobile-tabs] > div {
++  display: contents;
++}
++
+ [data-slot="mobile-tabs-drawer"] {
+   display: flex;
+   min-height: 0;
+@@ -51,57 +67,58 @@
+ }
+
+ [data-slot="mobile-tabs-drawer-list"] {
++  --mobile-tab-height: 44px;
+   display: flex;
+   min-height: 0;
+   flex-direction: column;
+ }
+
+-[data-slot="mobile-tabs-drawer"] [data-slot="vertical-tabs"] {
++[data-mobile-tabs] [data-slot="vertical-tabs"] {
+   display: flex;
+   flex-direction: column;
+ }
+
+-[data-slot="mobile-tabs-drawer"] [data-slot="vertical-tabs-scroll"] {
++[data-mobile-tabs] [data-slot="vertical-tabs-scroll"] {
+   min-height: 0;
+   overscroll-behavior: contain;
+ }
+
+-[data-slot="mobile-tabs-drawer"] [data-titlebar-tab] {
+-  min-height: 44px;
++[data-mobile-tabs] [data-titlebar-tab] {
++  height: var(--mobile-tab-height);
+ }
+
+-[data-slot="mobile-tabs-drawer"] [data-titlebar-tab] [data-slot="tab-close"] {
++[data-mobile-tabs] [data-titlebar-tab] [data-slot="tab-close"] {
+   inset-inline-end: 0;
+   width: 44px;
+-  height: 44px;
++  height: var(--mobile-tab-height);
+ }
+
+-[data-slot="mobile-tabs-drawer"] [data-slot="tab-close"] button {
++[data-mobile-tabs] [data-slot="tab-close"] button {
+   width: 44px;
+-  height: 44px;
++  height: var(--mobile-tab-height);
+   opacity: 1;
+ }
+
+-[data-slot="mobile-tabs-drawer"] [data-titlebar-tab] [data-slot="tab-status"] {
++[data-mobile-tabs] [data-titlebar-tab] [data-slot="tab-status"] {
+   inset-inline-end: 44px;
+ }
+
+-[data-slot="mobile-tabs-drawer"] [data-titlebar-tab] [data-slot="tab-link"] {
++[data-mobile-tabs] [data-titlebar-tab] [data-slot="tab-link"] {
+   padding-inline-end: 38px;
+   -webkit-mask-image: none;
+   mask-image: none;
+ }
+
+-[data-slot="mobile-tabs-drawer"] [data-titlebar-tab][data-status] [data-slot="tab-link"] {
++[data-mobile-tabs] [data-titlebar-tab][data-status] [data-slot="tab-link"] {
+   padding-inline-end: 58px;
+ }
+
+-[data-slot="mobile-tabs-drawer"] [data-titlebar-tab] [data-slot="tab-title"] {
++[data-mobile-tabs] [data-titlebar-tab] [data-slot="tab-title"] {
+   color: var(--v2-text-text-base);
+   font-weight: 530;
+ }
+
+-[data-slot="mobile-tabs-drawer"] [data-titlebar-tab] [data-slot="tab-project"] {
++[data-mobile-tabs] [data-titlebar-tab] [data-slot="tab-project"] {
+   color: var(--v2-text-text-faint);
+   font-weight: 440;
+ }
+--- a/packages/app/src/shell/titlebar/tab-strip.tsx
++++ b/packages/app/src/shell/titlebar/tab-strip.tsx
+@@ -19,7 +19,7 @@
+ import { RestrictToHorizontalAxis, RestrictToVerticalAxis } from "@dnd-kit/abstract/modifiers"
+ import { RestrictToElement } from "@dnd-kit/dom/modifiers"
+ import { arrayMove } from "@/runtime/array-move"
+-import { tabHref, type SessionTab, type Tab } from "@/shell/tabs/tabs"
++import { tabHref, type DraftTab, type SessionTab, type Tab } from "@/shell/tabs/tabs"
+ import { DraftTabItem, TabNavItem, type TabCloseActions } from "@/shell/titlebar/tab-nav"
+ import { isSidebarSelectionModifier, useSidebarSelection, type SidebarSelectableHandlers } from "./sidebar-selection"
+ import { useGlobal, type ServerCtx } from "@/runtime/server/runtime"
+@@ -29,8 +29,10 @@
+ import { useSessionTabAvatarState } from "@/shell/layout/project-avatar-state"
+ import { createTabComposerState } from "@/composer/persistence"
+ import { base64Encode } from "@opencode/util/encode"
++import { getFilename } from "@opencode/util/path"
+ import { showToast } from "@/shell/notifications/toast"
+ import { adjacentTabKey, mergeVisibleTabOrder } from "./tab-order"
++import { Icon } from "@opencode/ui/icon"
+ import { Button } from "@opencode/ui/button"
+ import { useDialog } from "@opencode/ui/context/dialog"
+ import { Dialog, DialogFooter, DialogHeader, DialogTitleGroup } from "@opencode/ui/dialog"
+@@ -305,6 +307,7 @@
+   index: () => number
+   active: () => boolean
+   muted: () => boolean
++  mobile: boolean
+   serverBlocked: () => boolean
+   view: () => SessionTabView
+ }) {
+@@ -338,7 +341,13 @@
+     )
+       return
+
+-    const timer = window.setTimeout(() => syncInactiveSession(server, input.tab.sessionId), 300 + untrack(input.index) * 50)
++    const timer = window.setTimeout(
++      () => {
++        syncInactiveSession(server, input.tab.sessionId)
++        if (input.mobile) void server.data.job.sync(input.tab.sessionId).catch(() => undefined)
++      },
++      300 + untrack(input.index) * 50,
++    )
+
+     onCleanup(() => window.clearTimeout(timer))
+   })
+@@ -360,13 +369,26 @@
+       dir: base64Encode(value.location.directory),
+       id: value.id,
+     })
++  })
++
++  // A reply can finish while a script or one of its shells is still running.
++  const loading = createMemo(() => {
++    if (status.loading()) return true
++    if (!input.mobile || status.attention()) return false
++    const data = ctx()?.data
++    if (!data) return false
++    const id = input.tab.sessionId
++    return (
++      data.job.list(id).some((job) => job.kind === "shell" || job.kind === "codemode") ||
++      data.shell.listBySession(id).some((shell) => shell.status === "running")
++    )
+   })
+
+   return {
+     // A busy session shows its progress indicator instead of the unread dot; a muted one shows neither.
+-    unread: createMemo(() => status.unread() && !status.loading() && !input.muted()),
++    unread: createMemo(() => status.unread() && !loading() && !input.muted()),
+     attention: status.attention,
+-    loading: status.loading,
++    loading,
+   }
+ }
+
+@@ -660,6 +682,7 @@
+ export function TitlebarTabStrip(props: {
+   orientation?: "horizontal" | "vertical"
+   highlightActive?: boolean
++  mobile?: { host: "stack" | "drawer"; draft?: DraftTab; onNew: () => void }
+   tabs: Tab[]
+   /** Groups the rendered tabs. Tabs in no section stay open but are not shown. Top tabs show no headers or footers. */
+   sections?: TabStripSection[]
+@@ -689,9 +712,18 @@
+   const vertical = () => props.orientation === "vertical"
+   const sections = () => props.sections
+   const customDrag = () => (vertical() ? props.customVerticalDrag : undefined)
++
++  // Keep shortcut order aligned with the pinned row without moving the stored draft.
++  const draft = createMemo(() => props.mobile?.draft)
++  const ordered = createMemo(() => {
++    const pinned = draft()
++    if (!pinned || props.tabs.at(-1) === pinned) return props.tabs
++
++    return [...props.tabs.filter((tab) => tab !== pinned), pinned]
++  })
+
+   const model = createTabStripModel({
+-    tabs: () => props.tabs,
++    tabs: ordered,
+     sections,
+     hidden: () => props.hidden,
+     vertical,
+@@ -732,6 +764,7 @@
+           key,
+           index,
+           active: () => model.isCurrentTab(tab),
++          mobile: !!props.mobile,
+           muted: () => (vertical() ? !!props.tabMuted?.(tab) : false),
+           serverBlocked: () => model.isServerBlocked(tab.server),
+           view,
+@@ -763,6 +796,17 @@
+   // Number keys reveal the tab they pick; the other shortcuts follow the selection.
+   const tabRefs = new Map<string, () => HTMLDivElement | undefined>()
+
++  // Reveal the current row after the strip mounts or moves between the phone header and drawer.
++  createEffect(() => {
++    if (!props.mobile || !props.currentTab) return
++    // Earlier rows can appear in batches as their metadata loads.
++    if (!model.visiblePositions().has(model.keyOf(props.currentTab))) return
++    const frame = requestAnimationFrame(() => {
++      listRef.querySelector('[data-titlebar-tab][data-active="true"]')?.scrollIntoView({ block: "nearest" })
++    })
++    onCleanup(() => cancelAnimationFrame(frame))
++  })
++
+   const hints = createSessionRowNavigation({
+     keys: () => [...leadingKeys(), ...model.visibleTabIds()],
+     current: () => (props.currentTab ? model.keyOf(props.currentTab) : undefined),
+@@ -883,9 +927,15 @@
+         label={label()}
+         active={active() && props.highlightActive !== false}
+         orientation={vertical() ? "vertical" : "horizontal"}
+-        title={language.t("session.tab.session")}
++        title={
++          !props.mobile
++            ? language.t("session.tab.session")
++            : tab === draft()
++              ? language.t("command.session.new")
++              : getFilename(tab.directory) || tab.directory
++        }
+         shortcut={shortcutNumber()}
+-        customDrag={!!customDrag()}
++        customDrag={tab === draft() || !!customDrag()}
+         dragSource={customDrag()?.isDraggingTab(id)}
+         offsetY={customDrag()?.tabTransformY(id)}
+         laneShift={customDrag()?.tabLaneShift(id)}
+@@ -903,6 +953,8 @@
+     )
+   }
+
++  const scrollingTabs = createMemo(() => (draft() ? model.displayTabs().slice(0, -1) : model.displayTabs()))
++
+   const renderList = () => (
+     <div
+       data-titlebar-tab-list
+@@ -917,7 +969,7 @@
+         customDrag()?.onPointerDown(event, listRef, scrollRef)
+       }}
+     >
+-      <Show when={sections()} fallback={<For each={model.displayTabs()}>{(tab) => renderTab(tab)}</For>}>
++      <Show when={sections()} fallback={<For each={scrollingTabs()}>{(tab) => renderTab(tab)}</For>}>
+         {(list) => (
+           <Key each={list()} by={(section) => section.key}>
+             {(section) => (
+@@ -996,11 +1048,13 @@
+       data-slot={vertical() ? "vertical-tabs" : "titlebar-tabs"}
+       data-orientation={vertical() ? "vertical" : "horizontal"}
+       data-shortcut-hints={hints() ? "" : undefined}
++      data-focus-scope={props.mobile ? "" : undefined}
+       class="relative min-w-0"
+       classList={{ "min-h-0 overflow-hidden": vertical() }}
+     >
+       <div
+         ref={scrollRef}
++        data-scrollable
+         data-slot={vertical() ? "vertical-tabs-scroll" : "titlebar-tabs-scroll"}
+         class="flex min-w-0 no-scrollbar [app-region:no-drag]"
+         classList={{
+@@ -1031,7 +1085,10 @@
+                   event.pointerType === "touch"
+-                    ? [new PointerActivationConstraints.Distance({ value: 8 })]
++                    ? props.mobile
++                      ? [new PointerActivationConstraints.Delay({ value: 250, tolerance: 5 })]
++                      : [new PointerActivationConstraints.Distance({ value: 8 })]
+                     : [new PointerActivationConstraints.Distance({ value: 4 })],
+                 preventActivation: (event) =>
++                  (event.pointerType === "touch" && props.mobile?.host === "stack") ||
+                   (vertical() && !!sidebarSelection && isSidebarSelectionModifier(event)) ||
+                   (event.target instanceof Element &&
+                     !!event.target.closest(
+@@ -1061,7 +1118,7 @@
+               props.onNavigate(tab, tabEl ?? undefined)
+             }}
+             onDragEnd={(event) => {
+-              const current = model.visibleTabIds()
++              const current = draft() ? model.visibleTabIds().slice(0, -1) : model.visibleTabIds()
+               const source = event.operation.source
+
+               if (event.canceled || !isSortable(source)) return
+@@ -1081,6 +1138,28 @@
+           </DragDropProvider>
+         </Show>
+       </div>
++      <Show when={props.mobile}>
++        {(mobile) => (
++          <Show
++            when={draft()}
++            keyed
++            fallback={
++              <button
++                type="button"
++                data-titlebar-tab-action
++                data-action="mobile-tabs-new-session"
++                class="flex h-[var(--mobile-tab-height)] w-full shrink-0 items-center gap-1.5 rounded-[6px] px-1.5 text-[13px] font-medium leading-4 text-v2-text-text-faint [app-region:no-drag]"
++                onClick={() => mobile().onNew()}
++              >
++                <Icon name="plus" class="shrink-0 text-v2-icon-icon-muted" />
++                <span class="truncate">{language.t("command.session.new")}</span>
++              </button>
++            }
++          >
++            {(tab) => renderTab(tab)}
++          </Show>
++        )}
++      </Show>
+       <Show when={!vertical()}>
+         <div
+           data-slot="titlebar-tabs-fade-left"
+--- a/packages/app/src/session/composer/focus.tsx
++++ b/packages/app/src/session/composer/focus.tsx
+@@ -8,6 +8,7 @@
+   type Accessor,
+   type ParentProps,
+ } from "solid-js"
++import { usePlatform } from "@/runtime/platform/platform"
+ import { useDialog } from "@opencode/ui/context/dialog"
+ import { setCursorPosition } from "@/composer/editor/dom"
+ import {
+@@ -56,6 +57,7 @@
+ }
+
+ function createComposerFocus() {
++  const platform = usePlatform()
+   const dialog = useDialog()
+   const [state, setState] = createSignal(createComposerFocusState())
+   let frame: number | undefined
+@@ -120,6 +122,9 @@
+     // The user already put the caret in this composer.
+     if (active && element.contains(active)) return "focused"
+
++    // Opening a tab should not bring up the software keyboard.
++    if (platform.platform === "web" && matchMedia("(hover: none) and (pointer: coarse)").matches) return "claimed"
++
+     // A control chosen while the session was loading owns focus now.
+     if (active && active !== document.body && active !== opener && !isTitlebarTabLink(active)) return "claimed"
+     element.focus({ preventScroll: true })
+--- a/packages/app/src/new-session/screen.tsx
++++ b/packages/app/src/new-session/screen.tsx
+@@ -1,6 +1,7 @@
+ import { createPromptProjectController } from "@/new-session/project/selector"
+ import { useNewSessionLocationDialog } from "@/new-session/location/dialog"
+ import { useTabs, type DraftTab } from "@/shell/tabs/tabs"
++import { usePlatform } from "@/runtime/platform/platform"
+ import { useLayout } from "@/shell/state/layout"
+ import { useSearchParams } from "@solidjs/router"
+ import { createEffect, createMemo, createResource, on, untrack } from "solid-js"
+@@ -17,6 +18,7 @@
+   const [search, setSearch] = useSearchParams<{ draftId?: string; prompt?: string }>()
+   const tabs = useTabs()
+   const layout = useLayout()
++  const platform = usePlatform()
+
+   const draftTab = createMemo(() =>
+     tabs.store.find((tab): tab is DraftTab => tab.type === "draft" && tab.draftID === search.draftId),
+@@ -83,6 +85,8 @@
+
+       const selection = tabs.takeDraftSelection(props.draftId)
+
++      if (platform.platform === "web" && matchMedia("(hover: none) and (pointer: coarse)").matches) return
++
+       if (selection) {
+         model.focusDraft(selection.start, selection.end)
+
+--- a/packages/app/e2e/regression/mobile-session.spec.ts
++++ b/packages/app/e2e/regression/mobile-session.spec.ts
+@@ -1,8 +1,8 @@
+ import { expect, test, type Locator, type Page } from "@playwright/test"
+-import { seed, sessionHref, type SeedInput } from "../utils/app"
++import { draftHref, seed, sessionHref, type SeedInput } from "../utils/app"
+ import { browseFiles, openFileLauncher } from "../utils/side-panel"
+ import { fixture, mockStressTimeline } from "../utils/session-fixture"
+-import { fileNode } from "../utils/workspace"
++import { fileNode, openSession } from "../utils/workspace"
+
+ // The source and target sessions; the child session is not a home row.
+ const rows = 2
+@@ -15,6 +15,197 @@
+   })
+ }
+
++test.describe("mobile tab stack", () => {
++  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
++
++  test("uses one bottom row to create and resume a draft while the other tabs scroll", async ({ page }) => {
++    const { editor } = await openSession(page, {
++      name: "MobileTabs",
++      sessionID: "ses_6",
++      sessions: Array.from({ length: 7 }, (_, i) => ({ id: `ses_${i}`, title: `Session ${i}` })),
++    })
++    const stack = page.locator('[data-slot="mobile-session-stack"]')
++    const create = stack.getByRole("button", { name: "New session", exact: true })
++    const active = stack.locator('[data-titlebar-tab][data-active="true"]')
++    await expect(active).toBeInViewport({ ratio: 1 })
++    await expect(stack.getByText("Session 0", { exact: true })).not.toBeInViewport()
++    await expect(create).toBeInViewport({ ratio: 1 })
++    await expect(stack.locator("button, a").last()).toHaveText("New session")
++    await create.tap()
++    await expect(page).toHaveURL(/\/new-session\?draftId=.+/)
++    const draft = page.url()
++    await expect(active.locator("[data-titlebar-tab-title]")).toHaveText("New session")
++    await expect(active).toBeInViewport({ ratio: 1 })
++    await expect(create).toHaveCount(0)
++    await expect(editor).toBeEditable()
++    await expect(editor).not.toBeFocused()
++    await editor.fill("Keep this draft")
++    await stack.getByText("Session 0", { exact: true }).tap()
++    await expect(page).toHaveURL(sessionHref("ses_0"))
++    const resume = stack.getByRole("link", { name: "New session", exact: true })
++    await expect(resume).toBeInViewport({ ratio: 1 })
++    await expect(create).toHaveCount(0)
++    await resume.tap()
++    await expect(page).toHaveURL(draft)
++    await expect(editor).toContainText("Keep this draft")
++    await expect(editor).not.toBeFocused()
++  })
++
++  test("tracks background shells and scripts on their session tab", async ({ page }) => {
++    const sessionID = "ses_build"
++    const directory = "C:/OpenCode/Build"
++    const shell = {
++      id: "sh_build",
++      status: "running",
++      command: "bun run build",
++      cwd: directory,
++      shell: "bash",
++      file: "build.log",
++      metadata: { sessionID },
++      time: { started: 1 },
++    }
++    const workspace = await openSession(page, {
++      name: "Build",
++      sessionID,
++      sessions: [
++        ...Array.from({ length: 5 }, (_, i) => ({ id: `ses_idle_${i}`, title: `Idle ${i}` })),
++        { id: "ses_review", title: "Review" },
++        { id: sessionID, title: "Build" },
++      ],
++      shellCommands: [shell],
++    })
++    const stack = page.locator('[data-slot="mobile-session-stack"]')
++    const row = stack.locator("[data-titlebar-tab]").filter({ hasText: "Build" })
++    const busy = row.locator('[data-mark="busy"]')
++    await expect(stack.locator("[data-titlebar-tab]")).toHaveCount(7)
++    await expect(row).toBeInViewport({ ratio: 1 })
++    await expect(page.locator('[data-slot="session-activity-summary"]')).toContainText("1 shell")
++    await expect(busy).toBeVisible()
++    await stack.locator("[data-titlebar-tab-link]").filter({ hasText: "Review" }).tap()
++    await expect(page).toHaveURL(sessionHref("ses_review"))
++    await expect(stack.locator('[data-titlebar-tab][data-active="true"]')).toContainText("Review")
++    await expect(busy).toBeVisible()
++
++    await workspace.push([
++      {
++        id: "evt_shell_exited",
++        created: 2,
++        type: "shell.exited",
++        location: { directory },
++        data: { id: shell.id, status: "exited", exit: 0 },
++      },
++    ])
++    await expect(busy).toBeHidden()
++    const script = { id: "job_script", kind: "codemode", sessionID, time: { started: 3 } } as const
++    await workspace.push([
++      {
++        id: "evt_script",
++        created: 3,
++        type: "experimental.job.updated",
++        data: { info: { ...script, status: "running" } },
++      },
++    ])
++    await expect(stack.locator('[data-status="busy"] [data-titlebar-tab-title]')).toHaveText("Build")
++    await workspace.push([
++      {
++        id: "evt_completed",
++        created: 4,
++        type: "experimental.job.updated",
++        data: { info: { ...script, status: "completed", time: { started: 3, completed: 4 } } },
++      },
++    ])
++    await expect(busy).toBeHidden()
++  })
++
++  test("shows one draft across projects and keeps other drafts in the drawer", async ({ page }) => {
++    await openSession(page, {
++      name: "Build",
++      seed: {
++        tabs: [
++          { draft: "draft_build", directory: "C:/OpenCode/Build" },
++          { draft: "draft_review", directory: "C:/OpenCode/Review" },
++          "ses_build",
++        ],
++      },
++    })
++    const stack = page.locator('[data-slot="mobile-session-stack"]')
++    const titles = stack.locator("[data-titlebar-tab-title]")
++    const draft = stack.getByRole("link", { name: "New session", exact: true })
++    await expect(titles).toHaveText(["Build", "New session"])
++    await expect(draft).toHaveAttribute("href", draftHref("draft_build"))
++    await stack.locator('[data-active="true"] [data-titlebar-tab-link]').tap()
++    const popup = page.getByRole("dialog", { name: "Tabs", exact: true })
++    await popup.getByRole("link", { name: "Review", exact: true }).tap()
++    await expect(popup).toBeHidden()
++    await expect(page).toHaveURL(draftHref("draft_review"))
++    await expect(titles).toHaveText(["Build", "New session"])
++    await expect(draft).toHaveAttribute("href", draftHref("draft_review"))
++    await stack.locator("[data-titlebar-tab-link]").filter({ hasText: "Build" }).tap()
++    await expect(draft).toHaveAttribute("href", draftHref("draft_build"))
++    await stack.locator("[data-titlebar-tab]").filter({ hasText: "New session" }).getByRole("button", { name: "Close tab" }).tap()
++    await expect(titles).toHaveText(["Build", "New session"])
++    await expect(draft).toHaveAttribute("href", draftHref("draft_review"))
++    await expect(stack.getByRole("button", { name: "New session" })).toHaveCount(0)
++  })
++
++  test("switches and closes open tabs without focusing the composer", async ({ page }) => {
++    const { editor } = await openSession(page, {
++      name: "MobileTabs",
++      sessions: [
++        { id: "ses_first", title: "First" },
++        { id: "ses_second", title: "Second" },
++      ],
++      seed: { tabs: ["ses_first", { draft: "draft_mobile", directory: "C:/OpenCode/Other" }, "ses_second"] },
++    })
++    const stack = page.locator('[data-slot="mobile-session-stack"]')
++    const rows = stack.locator("[data-titlebar-tab]")
++    const active = stack.locator('[data-titlebar-tab][data-active="true"]')
++    const close = (row: Locator) => row.getByRole("button", { name: "Close tab", exact: true })
++
++    await expect(rows.locator("[data-titlebar-tab-title]")).toHaveText(["First", "Second", "New session"])
++    await expect(editor).not.toBeFocused()
++    await editor.tap()
++    await expect(editor).toBeFocused()
++    await stack.locator("[data-titlebar-tab-link]").filter({ hasText: "Second" }).tap()
++    await expect(page).toHaveURL(sessionHref("ses_second"))
++    await expect(active).toContainText("Second")
++    await expect(page.getByRole("button", { name: "Tabs", exact: true })).toHaveCount(0)
++    await active.locator("[data-titlebar-tab-link]").tap()
++    const popup = page.getByRole("dialog", { name: "Tabs", exact: true })
++    await expect(popup.getByRole("button", { name: "Settings", exact: true })).toBeInViewport()
++    await expect(popup.locator("[data-titlebar-tab-link]").filter({ hasText: "First" })).toBeFocused()
++    await expect(popup).not.toHaveAttribute("data-transitioning")
++    await page.keyboard.press("Escape")
++    await expect(popup).toBeHidden()
++    await expect(active.locator("[data-titlebar-tab-link]")).toBeFocused()
++    await expect(editor).toBeEditable()
++    await expect(editor).not.toBeFocused()
++    await close(rows.filter({ hasText: "First" })).tap()
++    await expect(rows).toHaveCount(2)
++    await expect(active).toContainText("Second")
++    await stack.getByRole("link", { name: "New session", exact: true }).tap()
++    await expect(page).toHaveURL(draftHref("draft_mobile"))
++    await expect(editor).toBeEditable()
++    await expect(editor).not.toBeFocused()
++    await active.locator("[data-titlebar-tab-link]").tap()
++    await expect(popup).toBeVisible()
++    await expect(popup).not.toHaveAttribute("data-transitioning")
++    await expect(popup.getByRole("button", { name: "New session" })).toHaveCount(0)
++    await popup.getByRole("link", { name: "New session", exact: true }).tap()
++    await expect(popup).toBeHidden()
++    await close(active).tap()
++    await expect(page).toHaveURL(sessionHref("ses_second"))
++    await expect(rows).toHaveCount(1)
++    await expect(editor).toBeEditable()
++    await expect(editor).not.toBeFocused()
++    await close(active).tap()
++    await expect(page).toHaveURL("/")
++    await expect(rows).toHaveCount(0)
++    await expect(stack.getByRole("button", { name: "New session" })).toBeInViewport({ ratio: 1 })
++    await expect(page.getByRole("button", { name: "Tabs", exact: true })).toBeVisible()
++  })
++})
++
+ test("mobile session tabs switch views and work with top navigation", async ({
+   page,
+ }) => {
+@@ -46,7 +237,7 @@
+
+     const titlebar = page.locator('[data-slot="titlebar-v2"]')
+     await expect(titlebar).toHaveCSS("padding-top", "8px")
+-    await expect(titlebar).toHaveCSS("height", "36px")
++    await expect(titlebar.locator("[data-titlebar-tab]")).toHaveCount(2)
+
+     await expect
+       .poll(async () => {
+@@ -67,8 +258,13 @@
+       })
+       .toBe(true)
+     await expect(page.locator("[data-session-title]")).toHaveCount(0)
+-    await expect(page.locator('[data-slot="mobile-tabs-trigger"]')).toContainText(fixture.expected.targetTitle)
+-    await page.getByRole("button", { name: "Tabs", exact: true }).click()
++    await expect(
++      page.locator('[data-slot="mobile-session-stack"] [data-titlebar-tab][data-active="true"]'),
++    ).toContainText(fixture.expected.targetTitle)
++    const activeLink = page.locator(
++      '[data-slot="mobile-session-stack"] [data-active="true"] [data-titlebar-tab-link]',
++    )
++    await activeLink.click()
+     const drawer = page.getByRole("dialog", { name: "Tabs", exact: true })
+     await expect(drawer).toHaveAttribute("data-open", "")
+     await expect(drawer).not.toHaveAttribute("data-transitioning")
+@@ -76,7 +272,7 @@
+     await drawer.getByRole("button", { name: "Settings", exact: true }).click()
+     await expect(page.getByTestId("settings-screen")).toBeVisible()
+     await page.getByRole("button", { name: "Back to app", exact: true }).click()
+-    await page.getByRole("button", { name: "Tabs", exact: true }).click()
++    await activeLink.click()
+     await expect(drawer).not.toHaveAttribute("data-transitioning")
+     await expect(drawer.getByRole("button", { name: "Settings", exact: true })).toBeInViewport()
+     await page.keyboard.press("Escape")
+@@ -156,7 +352,7 @@
+     await expect(message).toBeVisible()
+
+     // The view resets to Session whenever the routed session changes, including through Home.
+-    const trigger = page.locator('[data-slot="mobile-tabs-trigger"]')
++    const trigger = activeLink.or(page.locator('[data-slot="mobile-tabs-trigger"]'))
+
+     const openTabs = async () => {
+       await trigger.click()
+@@ -167,7 +363,9 @@
+       await openTabs()
+       await drawer.locator('[data-slot="tab-link"]').filter({ hasText: title }).click()
+       await expect(drawer).toBeHidden()
+-      await expect(trigger).toContainText(title)
++      await expect(
++        page.locator('[data-slot="mobile-session-stack"] [data-titlebar-tab][data-active="true"]'),
++      ).toContainText(title)
+     }
+
+     await more.click()
+@@ -349,9 +547,14 @@
+     await drawer.locator('[data-slot="tab-link"]').filter({ hasText: fixture.expected.sourceTitle }).click()
+     await expect(page).toHaveURL(new RegExp(`/session/${fixture.sourceID}$`))
+     await expect(drawer).toBeHidden()
+-    await expect(trigger).toContainText(fixture.expected.sourceTitle)
+-    await expect(trigger).toBeFocused()
+-    await trigger.click()
++    await expect(
++      page.locator('[data-slot="mobile-session-stack"] [data-titlebar-tab][data-active="true"]'),
++    ).toContainText(fixture.expected.sourceTitle)
++    const activeLink = page.locator(
++      '[data-slot="mobile-session-stack"] [data-active="true"] [data-titlebar-tab-link]',
++    )
++    await expect(activeLink).toBeFocused()
++    await activeLink.tap()
+     await drawer.getByRole("button", { name: "Home", exact: true }).click()
+     await expect(page).toHaveURL("/")
+     await expect(drawer).toBeHidden()
+@@ -454,11 +657,12 @@
+ ) {
+   const client = await page.context().newCDPSession(page)
+   await client.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ ...input.from, id: 1 }] })
++  // Hold until the drawer starts dragging. Moving immediately scrolls the list.
++  await expect(source).toHaveCount(2)
+   await client.send("Input.dispatchTouchEvent", {
+     type: "touchMove",
+     touchPoints: [{ x: (input.from.x + input.to.x) / 2, y: (input.from.y + input.to.y) / 2, id: 1 }],
+   })
+-  await expect(source).toHaveCount(2)
+   await client.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ ...input.to, id: 1 }] })
+   await client.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
+ }
+--- a/packages/app/e2e/utils/waits.ts
++++ b/packages/app/e2e/utils/waits.ts
+@@ -9,9 +9,9 @@
+
+ export async function expectSessionTitle(page: Page, title: string) {
+   if ((page.viewportSize()?.width ?? 1280) < 768) {
+-    const trigger = page.locator('[data-slot="mobile-tabs-trigger"]')
+-    await expectAppVisible(trigger)
+-    await expect(trigger.locator('span[dir="auto"]')).toHaveText(title, { timeout: APP_READY_TIMEOUT })
++    const active = page.locator('[data-slot="mobile-session-stack"] [data-titlebar-tab][data-active="true"]')
++    await expectAppVisible(active)
++    await expect(active.locator("[data-titlebar-tab-title]")).toHaveText(title, { timeout: APP_READY_TIMEOUT })
+
+     return
+   }
+--- a/packages/app/e2e/regression/new-session.spec.ts
++++ b/packages/app/e2e/regression/new-session.spec.ts
+@@ -827,10 +827,14 @@
+ }) => {
+   await page.setViewportSize({ width: 390, height: 844 })
+   const mock = await openWorktreeDraft(page, { ...pendingDraft, createdSessionTitle: "" })
+-  const label = page.locator('[data-slot="mobile-tab-title"]')
+-  await expect(label).toHaveText("Session")
++  const active = page.locator('[data-slot="mobile-session-stack"] [data-titlebar-tab][data-active="true"]')
++  const create = page.locator('[data-slot="mobile-session-stack"]').getByRole("button", { name: "New session" })
++  const label = active.locator("[data-titlebar-tab-title]")
++  await expect(label).toHaveText("New session")
++  await expect(create).toHaveCount(0)
+   const pending = await submitPending(page, mock)
+-  await expect(page.locator('[data-slot="mobile-tabs-trigger"] [data-component="activity-ring"]')).toBeVisible()
++  await expect(create).toBeInViewport({ ratio: 1 })
++  await expect(active.locator('[data-component="activity-ring"]')).toBeVisible()
+   mock.worktree.resolve({ status: 200, json: { directory: workspace } })
+   await expect(pending.shimmer).toHaveCount(0)
+   await expect(submit(page)).toBeEnabled()
+--- a/packages/app/e2e/regression/mobile-timeline-scroll.spec.ts
++++ b/packages/app/e2e/regression/mobile-timeline-scroll.spec.ts
+@@ -388,12 +388,16 @@
+         await expect.poll(() => tail.evaluate((element) => element.getBoundingClientRect().top)).toBeGreaterThan(before)
+
+         if (width < 768) {
+-          await page.locator('[data-slot="mobile-tabs-trigger"]').click()
++          await page
++            .locator('[data-slot="mobile-session-stack"] [data-active="true"] [data-titlebar-tab-link]')
++            .click()
+           await page
+             .locator('[data-slot="mobile-tabs-drawer"]')
+             .locator(`[data-titlebar-tab-link][href$="/session/${second}"]`)
+             .click()
+-          await expect(page.locator('[data-slot="mobile-tabs-trigger"]')).toContainText("Second gesture session")
++          await expect(
++            page.locator('[data-slot="mobile-session-stack"] [data-titlebar-tab][data-active="true"]'),
++          ).toContainText("Second gesture session")
+         }
+
+         if (width >= 768) {
+--- a/packages/app/src/session/requests/model.ts
++++ b/packages/app/src/session/requests/model.ts
+@@ -1,10 +1,5 @@
+ import { createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js"
+-import {
+-  isPermissionNotFoundError,
+-  type FormInfo,
+-  type JobInfo,
+-  type PermissionRequest,
+-} from "@opencode/client/promise"
++import { isPermissionNotFoundError, type FormInfo, type PermissionRequest } from "@opencode/client/promise"
+ import { abort } from "@opencode/util/abort"
+ import { useParams } from "@solidjs/router"
+ import { showToast } from "@/shell/notifications/toast"
+@@ -19,7 +14,7 @@
+   sessionTreeIDs,
+ } from "@/session/requests/session-request-tree"
+ import { createWebSearchRequest } from "./websearch"
+-import { createSessionBackground, mergeJobList } from "@/session/requests/background"
++import { createSessionBackground } from "@/session/requests/background"
+ import { createSteerBackground } from "@/session/requests/steer-background"
+ import { useData, useServer } from "@/runtime/server/current"
+ import { needsUser } from "./auto-approve-machine"
+@@ -57,6 +52,7 @@
+
+   createEffect(() => {
+     if (!params.id || serverSDK.connection.status() !== "connected") return
++    void data.job.sync(params.id).catch(() => undefined)
+     void data.shell.sync({ directory: sdk().directory }).catch(() => undefined)
+   })
+
+@@ -191,56 +187,14 @@
+     return !!id && !data.session.get(id)?.parentID
+   }
+
+-  // Running jobs in the session's tree: listed once when the session opens or the connection returns, then kept by
+-  // job.updated events.
+-  const [jobs, setJobs] = createSignal<ReadonlyMap<string, JobInfo>>(new Map())
+-  const runningJobs = createMemo(() => [...jobs().values()])
+-  // Events seen while the latest list request is in flight, applied over its response.
+-  let jobUpdates: Map<string, JobInfo> | undefined
+-
+-  const stopJobs = serverSDK.event.on("experimental.job.updated", (event) => {
+-    const info = event.data.info
+-
+-    jobUpdates?.set(info.id, info)
+-
+-    setJobs((previous) => {
+-      if (info.status === "running") return new Map(previous).set(info.id, info)
+-
+-      if (!previous.has(info.id)) return previous
+-
+-      const next = new Map(previous)
+-      next.delete(info.id)
+-
+-      return next
+-    })
+-  })
+-
+-  onCleanup(stopJobs)
+-
+-  createEffect(() => {
+-    const sessionID = params.id
+-
+-    if (!sessionID || serverSDK.connection.status() !== "connected") return
+-    const updates = new Map<string, JobInfo>()
+-    jobUpdates = updates
+-    void serverSDK.api.experimental.job
+-      .list({ sessionID, descendants: true, status: "running" })
+-      .then((list) => {
+-        if (jobUpdates === updates && params.id === sessionID) setJobs(mergeJobList(list, updates))
+-      })
+-      .catch(() => undefined)
+-      .finally(() => {
+-        if (jobUpdates === updates) jobUpdates = undefined
+-      })
+-  })
+-
++  // The tab strip and composer share the client's job list and live updates.
+   const running = createSessionBackground({
+     sessionID: () => params.id,
+     messages: data.session.message.list,
+     sessions: data.session.list,
+     status: data.session.status,
+     shells: () => data.shell.list({ directory: sdk().directory }),
+-    jobs: runningJobs,
++    jobs: createMemo(() => (params.id ? data.job.list(params.id) : [])),
+   })
+
+   // Moving to the background and the plugins' background list stay with the primary session's own work.
+--- a/packages/app/src/shell/titlebar/tab-nav.css
++++ b/packages/app/src/shell/titlebar/tab-nav.css
+@@ -81,7 +81,7 @@
+ }
+
+ @media (hover: hover) {
+-  [data-titlebar-tab]:not(:where([data-slot="mobile-tabs-drawer"] *)):is(:hover, :has(:focus-visible))
++  [data-titlebar-tab]:not(:where([data-mobile-tabs] *)):is(:hover, :has(:focus-visible))
+     [data-slot="tab-close"]:has(> button) [data-slot="tab-status"] {
+     opacity: 0;
+   }
+@@ -136,7 +136,7 @@
+   margin-block: auto;
+ }
+
+-[data-titlebar-tab]:not(:where([data-slot="mobile-tabs-drawer"] *)):is(
++[data-titlebar-tab]:not(:where([data-mobile-tabs] *)):is(
+     :hover,
+     :has(> [data-slot="tab-link"]:focus-visible)
+   ):not([data-state="pressed"]):not([data-selected="true"]):not([data-dragging="true"]):not([data-editing="true"]) {
+--- a/packages/app/e2e/regression/command-palette.spec.ts
++++ b/packages/app/e2e/regression/command-palette.spec.ts
+@@ -624,7 +624,9 @@
+   }
+
+   await page.setViewportSize({ width: 600, height: 800 })
+-  await page.locator('[data-slot="mobile-tabs-trigger"]').click()
++  await page
++    .locator('[data-slot="mobile-session-stack"] [data-active="true"] [data-titlebar-tab-link]')
++    .click()
+   await expect(page.locator('[data-slot="mobile-tabs-drawer"] [data-titlebar-tab-link]')).toHaveCount(4)
+   await page.setViewportSize({ width: 1280, height: 800 })
+   await expect(page.locator('[data-slot="titlebar-tabs"] [data-titlebar-tab-link]')).toHaveCount(4)
+--- a/packages/app/e2e/regression/tabs.spec.ts
++++ b/packages/app/e2e/regression/tabs.spec.ts
+@@ -471,5 +471,5 @@
+   await expect(page.locator(`[data-titlebar-tab-slot]:has(a[href="${sessionHref(c.id)}"])`)).toBeVisible()
+
+-  await page.keyboard.press("Control+Alt+ArrowRight")
++  await page.keyboard.press("ControlOrMeta+Alt+ArrowRight")
+
+   await expectPath(page, sessionHref(c.id))
+@@ -597,9 +597,9 @@
+
+ for (const row of [
+-  { navigation: "vertical", toB: clickTab, toA: press("Control+Alt+ArrowLeft"), backToB: clickTab },
++  { navigation: "vertical", toB: clickTab, toA: press("ControlOrMeta+Alt+ArrowLeft"), backToB: clickTab },
+   {
+     navigation: "keyboard",
+-    toB: press("Control+Alt+ArrowRight"),
+-    toA: press("Control+Alt+ArrowLeft"),
++    toB: press("ControlOrMeta+Alt+ArrowRight"),
++    toA: press("ControlOrMeta+Alt+ArrowLeft"),
+     backToB: clickTab,
+   },
+@@ -685,8 +685,9 @@
+       })
+       await page.goto(sessionHref(a.id))
+       await page.locator("html").evaluate((element, direction) => element.setAttribute("dir", direction), row.direction)
+-      // The session location bar also names the "Tabs" project, so scope to the titlebar.
+-      await page.locator('[data-slot="titlebar-v2"]').getByRole("button", { name: "Tabs", exact: true }).click()
++      await page
++        .locator('[data-slot="mobile-session-stack"] [data-active="true"] [data-titlebar-tab-link]')
++        .click()
+
+       const drawer = page.locator('[data-slot="mobile-tabs-drawer"]')
+       const tabA = drawer.locator(`[data-titlebar-tab-slot]:has(a[href="${sessionHref(a.id)}"])`)
+--- a/packages/app/src/shell/titlebar/tab-nav.tsx
++++ b/packages/app/src/shell/titlebar/tab-nav.tsx
+@@ -536,7 +536,8 @@
+           if (props.orientation === "vertical" && props.selection) sidebarSelection?.prepareContextMenu(props.selection.key)
+         }}
+         onMouseDown={(event) => {
+-          // Navigate on mousedown to shave the press-release delay off tab switches.
++          // Wait for click in the phone stack so releasing the pointer cannot dismiss the popup.
++          if (event.currentTarget.closest('[data-slot="mobile-session-stack"]')) return
+           if (event.button !== 0 || (sidebarSelection && isMacContextClick(event))) return
+
+           if (editing()) return
+@@ -555,8 +556,8 @@
+         onClick={(event) => {
+           event.preventDefault()
+
+-          // Mouse navigation already happened on mousedown; detail 0 means keyboard activation.
+-          if (event.detail > 0) return
++          // Other strips already navigated on mousedown; detail 0 means keyboard activation.
++          if (event.detail > 0 && !event.currentTarget.closest('[data-slot="mobile-session-stack"]')) return
+
+           if (editing()) return
+
+@@ -890,7 +891,8 @@
+             if (props.orientation === "vertical" && props.selection) sidebarSelection?.prepareContextMenu(props.selection.key)
+           }}
+           onMouseDown={(event) => {
+-            // Navigate on mousedown to shave the press-release delay off tab switches.
++            // Wait for click in the phone stack so releasing the pointer cannot dismiss the popup.
++            if (event.currentTarget.closest('[data-slot="mobile-session-stack"]')) return
+             if (event.button !== 0 || (sidebarSelection && isMacContextClick(event))) return
+
+             if (
+@@ -907,8 +909,8 @@
+           onClick={(event) => {
+             event.preventDefault()
+
+-            // Mouse navigation already happened on mousedown; detail 0 means keyboard activation.
+-            if (event.detail > 0) return
++            // Other strips already navigated on mousedown; detail 0 means keyboard activation.
++            if (event.detail > 0 && !event.currentTarget.closest('[data-slot="mobile-session-stack"]')) return
+
+             if (
+               props.orientation === "vertical" &&

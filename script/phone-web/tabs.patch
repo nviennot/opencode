@@ -1,0 +1,159 @@
+--- a/packages/app/src/shell/tabs/tabs.tsx
++++ b/packages/app/src/shell/tabs/tabs.tsx
+@@ -483,6 +483,7 @@
+         },
+       )
+       disposeTab(tab)
++      return nextTab
+     }
+
+     // A sidebar that lists sessions in its own order, rather than as tabs, picks where the route goes when the session
+@@ -739,7 +740,7 @@
+         if (!tab) return
+
+         if (tab.type === "session") updateClosed((stack) => pushClosedTab(stack, tab, index, info[tabKey(tab)]))
+-        removeTab(index)
++        return removeTab(index)
+       },
+       closeTabs(keys: string[], keep?: Tab) {
+         const removed = new Set(keys)
+--- a/packages/app/src/shell/titlebar/titlebar.tsx
++++ b/packages/app/src/shell/titlebar/titlebar.tsx
+@@ -39,7 +39,7 @@
+ import { readSessionTabsRemovedDetail, SESSION_TABS_REMOVED_EVENT } from "@/shell/titlebar/session-events"
+ import { useGlobal } from "@/runtime/server/runtime"
+ import { ServerConnection, useServers } from "@/runtime/server/registry"
+-import { tabKey, useTabs, type Tab } from "@/shell/tabs/tabs"
++import { tabHref, tabKey, useTabs, type Tab } from "@/shell/tabs/tabs"
+ import type { ComposerState } from "@/composer/persistence"
+ import "./titlebar.css"
+ import { MobileDrawer, MobileDrawerContent, MobileDrawerLabel, MobileDrawerTrigger } from "@/shell/mobile-drawer"
+@@ -643,6 +643,19 @@
+             }
+
+             const closeMobileTabs = () => dispatchMobileTabs({ type: "close" })
++            const mobileTabsOpen = createMemo(() => selectMobileTabsOpen(mobileTabsState()))
++
++            // A replacement session or draft must not focus its composer behind the drawer.
++            createEffect(() => {
++              if (!mobileTabsOpen()) return
++              const main = document.querySelector("main")
++
++              if (!main || main.inert) return
++              main.inert = true
++              onCleanup(() => {
++                main.inert = false
++              })
++            })
+
+             // The current tab's project avatar stays put; while it works, its activity ring shows beside the tab count.
+             const currentStatus = useSessionTabAvatarState(
+@@ -674,7 +687,7 @@
+               )
+             }
+
+-            createEffect(on(path, () => dispatchMobileTabs({ type: "route.changed" }), { defer: true }))
++            createEffect(on(path, (path) => dispatchMobileTabs({ type: "route.changed", path }), { defer: true }))
+             createEffect(
+               on(mobile, (value) => dispatchMobileTabs({ type: "viewport.changed", mobile: value }), { defer: true }),
+             )
+@@ -822,7 +835,7 @@
+                           when={!mobile()}
+                           fallback={
+                             <MobileDrawer
+-                              open={selectMobileTabsOpen(mobileTabsState())}
++                              open={mobileTabsOpen()}
+                               onOpenChange={(open) => dispatchMobileTabs({ type: "drawer.changed", open })}
+                               onContentPresentChange={(present) =>
+                                 dispatchMobileTabs({ type: "content.present", present })
+@@ -890,7 +903,12 @@
+                                       onClose={(tab) => {
+                                         const index = tabsStore.findIndex((item) => tabKey(item) === tabKey(tab))
+
+-                                        if (index !== -1) tabsStoreActions.closeTab(index)
++                                        if (index === -1) return
++                                        const last = tabs.visible.length === 1
++                                        const next = tabsStoreActions.closeTab(index)
++
++                                        if (last) return closeMobileTabs()
++                                        if (next) dispatchMobileTabs({ type: "tab.closed", successor: tabHref(next) })
+                                       }}
+                                       onCloseTabs={(items, keep) => tabsStoreActions.closeTabs(items.map(tabKey), keep)}
+                                       onReorder={(keys) => tabsStoreActions.reorder(keys)}
+--- a/packages/app/src/shell/titlebar/mobile-tabs-machine.ts
++++ b/packages/app/src/shell/titlebar/mobile-tabs-machine.ts
+@@ -7,7 +7,7 @@
+  */
+ export type MobileTabsState =
+   | { readonly status: "closed"; readonly attempt: number }
+-  | { readonly status: "open"; readonly attempt: number }
++  | { readonly status: "open"; readonly attempt: number; readonly successor?: string }
+   | { readonly status: "closing-to-settings"; readonly attempt: number }
+   | { readonly status: "disposed" }
+
+@@ -19,7 +19,8 @@
+   | { readonly type: "settings.requested" }
+   | { readonly type: "content.present"; readonly present: boolean }
+   | { readonly type: "close.timed-out"; readonly attempt: number }
+-  | { readonly type: "route.changed" }
++  | { readonly type: "tab.closed"; readonly successor: string }
++  | { readonly type: "route.changed"; readonly path: string }
+   | { readonly type: "viewport.changed"; readonly mobile: boolean }
+   | { readonly type: "disposed" }
+
+@@ -59,6 +60,17 @@
+     }
+   }
+
++  if (event.type === "tab.closed") {
++    if (state.status !== "open") return unchanged(state)
++
++    return { state: { ...state, successor: event.successor }, effects: NONE }
++  }
++
++  // Closing the active tab navigates to its neighbour. Only that navigation keeps the drawer open.
++  if (event.type === "route.changed" && state.status === "open" && state.successor === event.path) {
++    return { state: { status: "open", attempt: state.attempt }, effects: NONE }
++  }
++
+   if (event.type === "close" || event.type === "route.changed") {
+     if (state.status === "closed") return unchanged(state)
+
+--- a/packages/app/src/shell/titlebar/mobile-tabs-machine.test.ts
++++ b/packages/app/src/shell/titlebar/mobile-tabs-machine.test.ts
+@@ -54,7 +54,7 @@
+   })
+
+   test("picking a tab or navigating mid-close cancels Settings", () => {
+-    for (const cancel of [{ type: "close" }, { type: "route.changed" }] satisfies MobileTabsEvent[]) {
++    for (const cancel of [{ type: "close" }, { type: "route.changed", path: "/" }] satisfies MobileTabsEvent[]) {
+       const result = replay([opened, settings, cancel, gone, { type: "close.timed-out", attempt: 1 }])
+       expect(result.state.status).toBe("closed")
+       expect(opensSettings(result.effects)).toBe(0)
+@@ -81,9 +81,25 @@
+     expect(transitionMobileTabs(closing, { type: "close.timed-out", attempt: 1 }).state).toBe(closing)
+   })
+
++  test("closing consecutive active tabs keeps the drawer open only for their successors", () => {
++    const result = replay([
++      opened,
++      { type: "tab.closed", successor: "/b" },
++      { type: "route.changed", path: "/b" },
++      { type: "tab.closed", successor: "/c" },
++      { type: "route.changed", path: "/c" },
++    ])
++    expect(result.state).toEqual({ status: "open", attempt: 0 })
++    expect(result.effects).toEqual([])
++    expect(replay([{ type: "close" }], result.state).state.status).toBe("closed")
++
++    const redirected = replay([opened, { type: "tab.closed", successor: "/b" }, { type: "route.changed", path: "/" }])
++    expect(redirected.state.status).toBe("closed")
++  })
++
+   test("route and viewport changes close an open drawer", () => {
+     for (const event of [
+-      { type: "route.changed" },
++      { type: "route.changed", path: "/" },
+       { type: "viewport.changed", mobile: false },
+     ] satisfies MobileTabsEvent[]) {
+       const result = replay([opened, event])
