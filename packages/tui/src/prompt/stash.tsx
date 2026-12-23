@@ -6,7 +6,7 @@ import { unwrap } from "solid-js/store"
 import { ClientContext } from "../context/client"
 import { createSimpleContext } from "../context/helper"
 import { useTuiPaths } from "../context/runtime"
-import { safeWatch } from "../util/watch"
+import { safeWatchFile } from "../util/watch"
 import { readText, writeText } from "../util/persistence"
 import { parsePromptInfo, persistablePrompt, promptServer, prunePromptMedia, type PromptInfo } from "./history"
 
@@ -84,7 +84,7 @@ export const { use: usePromptStash, provider: PromptStashProvider } = createSimp
       .then(() => prunePromptMedia(paths.state))
       .catch(console.error)
     onMount(() => {
-      const watcher = safeWatch(paths.state, (_, file) => {
+      const watcher = safeWatchFile(stashPath, (_, file) => {
         if (file && file !== path.basename(stashPath)) return
         pending = pending
           .then(async () => {

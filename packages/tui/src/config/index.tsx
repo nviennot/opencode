@@ -5,7 +5,7 @@ import { Vcs } from "@opencode/schema/vcs"
 import { Schema } from "effect"
 import { createContext, createMemo, onCleanup, type JSX, useContext } from "solid-js"
 import { createStore, reconcile } from "solid-js/store"
-import { safeWatch } from "../util/watch"
+import { polling, safeWatch, safeWatchFile } from "../util/watch"
 import { existsSync, lstatSync, realpathSync } from "node:fs"
 import path from "path"
 import { TuiKeybind } from "./keybind"
@@ -417,7 +417,8 @@ export function ConfigProvider(props: {
 
 // Editing a symlinked file's target changes nothing in the link's directory, so also watch the target's directory.
 function watchFile(file: string, reload: () => void) {
-  const watcher = safeWatch(path.dirname(file), reload)
+  const watcher = safeWatchFile(file, reload)
+  if (polling) return [watcher]
   if (!lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink() || !existsSync(file)) return [watcher]
   const target = realpathSync(file)
   if (path.dirname(target) === realpathSync(path.dirname(file))) return [watcher]

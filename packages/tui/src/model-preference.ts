@@ -1,6 +1,6 @@
 import { readJson, writeJsonAtomic } from "./util/persistence"
 import { isRecord } from "./util/record"
-import { safeWatch } from "./util/watch"
+import { safeWatchFile } from "./util/watch"
 import { Flock } from "@opencode/util/flock"
 import path from "node:path"
 
@@ -103,7 +103,7 @@ function patch(value: Partial<ModelPreference>) {
 export function createModelPreferenceRepository(filePath: string) {
   let pending = Promise.resolve()
   let revision = 0
-  let watcher: ReturnType<typeof safeWatch>
+  let watcher: ReturnType<typeof safeWatchFile>
   let reload: ReturnType<typeof setTimeout> | undefined
   const listeners = new Set<(value: ModelPreference) => void>()
   const read = () =>
@@ -152,16 +152,19 @@ export function createModelPreferenceRepository(filePath: string) {
       listeners.add(listener)
       void refresh()
       if (!watcher) {
-        watcher = safeWatch(path.dirname(filePath), (_event, filename) => {
-          const changed = filename?.toString()
-          const name = path.basename(filePath)
-          if (changed !== undefined && changed !== name && !changed.startsWith(name + ".")) return
-          clearTimeout(reload)
-          reload = setTimeout(() => void refresh(), 50)
-        })
-        watcher?.on("error", () => {
-          watcher = undefined
-        })
+        watcher = safeWatchFile(
+          filePath,
+          (_event, filename) => {
+            const changed = filename?.toString()
+            const name = path.basename(filePath)
+            if (changed !== undefined && changed !== name && !changed.startsWith(name + ".")) return
+            clearTimeout(reload)
+            reload = setTimeout(() => void refresh(), 50)
+          },
+          () => {
+            watcher = undefined
+          },
+        )
       }
       return () => {
         listeners.delete(listener)

@@ -1,7 +1,7 @@
 import path from "path"
-import { existsSync, type FSWatcher } from "fs"
+import { existsSync } from "fs"
 import { lstat, realpath, stat } from "fs/promises"
-import { safeWatch } from "../util/watch"
+import { polling, safeWatch } from "../util/watch"
 
 // Watch plugin sources for changes. Files are watched through their parent
 // directory (editors that save by rename replace the inode, which silently
@@ -15,7 +15,8 @@ import { safeWatch } from "../util/watch"
 // polled until they can be armed without relying on a racy chain of ancestor
 // watches.
 export function createSourceWatcher(onChange: () => void) {
-  const watchers = new Map<string, FSWatcher>()
+  if (polling) return pollSources(onChange)
+  const watchers = new Map<string, { close(): void }>()
   const watched = new Map<string, Set<string> | null>()
   const missing = new Set<string>()
   const arming = new Map<string, Promise<void>>()
@@ -45,30 +46,29 @@ export function createSourceWatcher(onChange: () => void) {
           if (appeared) notify()
           return
         }
-        const watcher = safeWatch(dir, (_event, filename) => {
-          // A replaced directory keeps this watcher on the dead inode (Linux
-          // emits rename, not error); forget it so a later add() re-arms on
-          // the recreated path, and still schedule so reconcile runs now.
-          if (!existsSync(dir)) {
+        const watcher = safeWatch(
+          dir,
+          (_event, filename) => {
+            // A replaced directory keeps this watcher on the dead inode (Linux
+            // emits rename, not error); forget it so a later add() re-arms on
+            // the recreated path, and still schedule so reconcile runs now.
+            if (!existsSync(dir)) {
+              forget(dir)
+              notify()
+              return
+            }
+            // A null filename (platform-dependent) always schedules.
+            const accept = watched.get(dir)
+            if (filename && accept && !accept.has(filename.toString())) return
+            notify()
+          },
+          () => {
             forget(dir)
             notify()
-            return
-          }
-          // A null filename (platform-dependent) always schedules.
-          const accept = watched.get(dir)
-          if (filename && accept && !accept.has(filename.toString())) return
-          notify()
-        })
-        // Watching is unavailable (opted out or the host refused the watch);
-        // leave this target unwatched instead of claiming it in the maps.
+          },
+        )
         if (!watcher) return
         watched.set(dir, name === null ? null : new Set([name]))
-        // Reconcile after watcher errors so every source is re-added and any
-        // temporarily unavailable target moves into the polling set.
-        watcher.on("error", () => {
-          forget(dir)
-          notify()
-        })
         watchers.set(dir, watcher)
         if (appeared) notify()
       })
@@ -110,4 +110,30 @@ function isMissing(error: unknown) {
   if (!error || typeof error !== "object") return false
   const code = "code" in error ? error.code : undefined
   return code === "ENOENT" || code === "ENOTDIR"
+}
+
+// Stat watches follow symlinks and survive atomic saves, deletion and recreation.
+function pollSources(onChange: () => void) {
+  const watchers = new Map<string, { close(): void }>()
+  let disposed = false
+  const track = (target: string) => {
+    if (disposed || watchers.has(target)) return
+    const watcher = safeWatch(target, onChange)
+    if (watcher) watchers.set(target, watcher)
+  }
+  return {
+    async add(directory: string) {
+      track(directory)
+      // In-place edits to the entrypoint mapping leave the directory mtime unchanged.
+      track(path.join(directory, "package.json"))
+    },
+    async wait(target: string) {
+      track(target)
+    },
+    dispose() {
+      disposed = true
+      for (const watcher of watchers.values()) watcher.close()
+      watchers.clear()
+    },
+  }
 }

@@ -8,7 +8,7 @@ import { FSUtil } from "@opencode/util/fs-util"
 import { isRecord } from "@opencode/util/record"
 import { Cause, Context, Deferred, Effect, Exit, FiberSet, Layer, PubSub, RcMap, Scope, Stream } from "effect"
 import { lazy } from "../util/lazy.js"
-import { realpathSync, statSync, watch } from "node:fs"
+import { realpathSync, statSync, type Stats, unwatchFile, watch, watchFile } from "node:fs"
 import path from "path"
 import loadBinding from "./watcher-binding.js"
 
@@ -74,7 +74,7 @@ export interface NativeInterface {
   ) => Effect.Effect<Subscription | undefined>
 }
 
-/** Uses fs.watch for immediate entries and Parcel for recursive directories. */
+/** Watches immediate entries individually or via their parent, and recursive directories via Parcel. */
 export class Native extends Context.Service<Native, NativeInterface>()("@opencode/Watcher/Native") {}
 
 export interface Interface {
@@ -470,21 +470,21 @@ export const nativeLayer = Layer.effect(
           const directory = input.type === "file" ? path.dirname(input.target) : input.target
           const names = new Set(input.type === "file" ? [path.basename(input.target)] : input.names)
           return Effect.try({
-            try: () =>
-              watch(directory, { recursive: false }, (_event, file) => {
+            try: (): Subscription => {
+              if (process.platform === "darwin" && process.versions.bun) return poll(directory, names, input.publish)
+              const subscription = watch(directory, { recursive: false }, (_event, file) => {
                 if (file && !names.has(file)) return
                 for (const name of file ? [file] : names) {
                   input.publish({ path: path.join(directory, name), type: "update" })
                 }
-              }),
-            catch: (error) => error,
-          }).pipe(
-            Effect.map((subscription): Subscription => {
+              })
               subscription.on("error", (error: unknown) =>
                 runFork(Effect.logError("watcher callback failed", { path: directory, error })),
               )
               return { unsubscribe: () => Promise.resolve(subscription.close()), backend: "node" }
-            }),
+            },
+            catch: (error) => error,
+          }).pipe(
             // A missing directory (ENOENT) ends subscriber streams instead of crashing the watch.
             Effect.catch((error) =>
               isRecord(error) && error.code === "ENOENT"
@@ -514,6 +514,28 @@ export function configured(options?: Options) {
 }
 
 export const node = configured()
+
+// Bun synchronously reconfigures macOS FSEvents on both watch() and close().
+// Opening or evicting a Location can then block the server through several health checks.
+function poll(directory: string, names: Set<string>, publish: (update: Update) => void): Subscription {
+  // Like fs.watch, require the parent to exist even when its children don't.
+  if (!statSync(directory).isDirectory()) throw new Error(`Not a directory: ${directory}`)
+  const stops = Array.from(names, (name) => {
+    const file = path.join(directory, name)
+    const changed = (current: Stats, previous: Stats) => {
+      // Ignore the initial missing-file notification, but report deletions.
+      if (current.nlink || previous.nlink) publish({ path: file, type: "update" })
+    }
+    watchFile(file, { interval: 250, persistent: false }, changed)
+    return () => unwatchFile(file, changed)
+  })
+  return {
+    backend: "polling",
+    unsubscribe: async () => {
+      for (const stop of stops) stop()
+    },
+  }
+}
 
 function subscribeDirectory(
   native: typeof ParcelWatcher | undefined,

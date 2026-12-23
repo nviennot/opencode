@@ -328,6 +328,19 @@ test("literal dynamic imports and JSON join the source graph", async () => {
   expect((await sources.read(entry.href)).module).toMatchObject({ default: 2 })
 })
 
+test("watching a plugin directory also detects in-place edits to a tracked source", async () => {
+  await using dir = await tmpdir()
+  const file = path.join(dir.path, "tui.ts")
+  await Bun.write(file, "export default 1")
+  const changed = Promise.withResolvers<void>()
+  const watcher = createSourceWatcher(changed.resolve)
+  using _watcher = { [Symbol.dispose]: watcher.dispose }
+  await watcher.add(dir.path)
+  await watcher.wait(file)
+  await Bun.write(file, "export default 123")
+  await changed.promise
+})
+
 test("real watchers observe atomic saves to nested, outside-root, and symlinked helpers", async () => {
   let changes = 0
   const watcher = createSourceWatcher(() => {

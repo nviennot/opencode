@@ -21,7 +21,7 @@ import { AbsolutePath } from "@opencode/core/schema"
 import { ConfigObservers } from "@opencode/core/config/plugin/observers"
 import { initRepo } from "../fixture/git"
 import { location } from "../fixture/location"
-import { tmpdir } from "../fixture/tmpdir"
+import { tmpdir, tmpdirScoped } from "../fixture/tmpdir"
 import { testEffect } from "../lib/effect"
 import { host } from "../plugin/host"
 
@@ -190,6 +190,43 @@ describe("Watcher lifecycle", () => {
       expect(counts.ready).toBe(0)
     }).pipe(withNative({ subscribe: () => Effect.undefined }))
   })
+
+  it.live("keeps an overlapping entry watch active after closing a file watch", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const native = yield* Watcher.Native
+      const file = path.join(tmp.path, "opencode.json")
+      yield* Effect.promise(() => fs.writeFile(file, "{}"))
+      const removed = yield* Deferred.make<Watcher.Update>()
+      const closed: Watcher.Update[] = []
+      const release = (subscription: { unsubscribe: () => Promise<void> } | undefined) =>
+        Effect.promise(() => subscription?.unsubscribe() ?? Promise.resolve())
+      const entries = yield* Effect.acquireRelease(
+        native.subscribe({
+          type: "entries",
+          target: tmp.path,
+          names: ["opencode.json"],
+          ignore: [],
+          publish: (update) => Deferred.doneUnsafe(removed, Effect.succeed(update)),
+        }),
+        release,
+      )
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const single = yield* Effect.acquireRelease(
+            native.subscribe({ type: "file", target: file, ignore: [], publish: (update) => closed.push(update) }),
+            release,
+          )
+          const backend = process.platform === "darwin" && process.versions.bun ? "polling" : "node"
+          expect(entries?.backend).toBe(backend)
+          expect(single?.backend).toBe(backend)
+        }),
+      )
+      yield* Effect.promise(() => fs.unlink(file))
+      expect(yield* Deferred.await(removed).pipe(Effect.timeout("5 seconds"))).toEqual({ path: file, type: "update" })
+      expect(closed).toEqual([])
+    }).pipe(Effect.provide(Watcher.nativeLayer)),
+  )
 
   it.live("watches only named immediate entries, including missing directories", () =>
     Effect.acquireDisposable(Effect.promise(() => tmpdir())).pipe(

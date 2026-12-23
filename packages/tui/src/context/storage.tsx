@@ -115,16 +115,17 @@ export function createStorage(root: string, channel: string, serverKey?: string)
   }
 
   let reloadTimer: ReturnType<typeof setTimeout> | undefined
-  let watcher = safeWatch(directory, () => {
-    clearTimeout(reloadTimer)
-    // Atomic writes notify for the temporary file before its final rename, and some
-    // platforms coalesce the rename event. Reload after the event burst has settled.
-    reloadTimer = setTimeout(() => entries.forEach((entry) => entry.reload()), 50)
-  })
-  watcher?.on("error", () => {
-    clearTimeout(reloadTimer)
-    watcher = undefined
-  })
+  // Storage writes always replace a directory entry, including on the polling path.
+  const watcher = safeWatch(
+    directory,
+    () => {
+      clearTimeout(reloadTimer)
+      // Atomic writes notify for the temporary file before its final rename, and some
+      // platforms coalesce the rename event. Reload after the event burst has settled.
+      reloadTimer = setTimeout(() => entries.forEach((entry) => entry.reload()), 50)
+    },
+    () => clearTimeout(reloadTimer),
+  )
   return {
     storage,
     close: () => {
