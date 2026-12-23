@@ -1,0 +1,80 @@
+--- a/packages/app/src/runtime/i18n/en.ts
++++ b/packages/app/src/runtime/i18n/en.ts
+@@ -1546,3 +1546,3 @@
+     "Expand shell output and edits. Show subagents separately and group other activity.",
+-  "settings.timeline.description.compact": "Show subagents separately. Group other activity with details collapsed.",
++  "settings.timeline.description.compact": "Show thought summaries above grouped activity. Show subagents separately.",
+   "settings.timeline.description.quiet": "Show subagents separately and group edits. Hide other activity.",
+--- a/packages/session-ui/src/timeline/detail.ts
++++ b/packages/session-ui/src/timeline/detail.ts
+@@ -49,7 +49,7 @@
+     id: "compact",
+     value: {
+       shell: { placement: "grouped", details: "collapsed" },
+       edit: { placement: "grouped", details: "collapsed" },
+-      thinking: { placement: "grouped", details: "collapsed" },
++      thinking: { placement: "separate", details: "collapsed" },
+       subagents: { placement: "separate" },
+       notices: { placement: "grouped" },
+--- a/packages/session-ui/src/timeline/place.ts
++++ b/packages/session-ui/src/timeline/place.ts
+@@ -96,3 +96,33 @@
+ }
+
++// Match Rune: keep separate thought summaries in order above the calls they describe.
++// Only grouped calls can move. Prose, questions and standalone tools end the run.
++export function compactActivity<T extends { content: Content; script?: boolean }>(
++  items: T[],
++  detail: TimelineDetail | undefined,
++  place: ((content: Content) => Place) | undefined,
++) {
++  if (!detail || !place || detail.thinking.placement !== "separate") return items
++
++  const rows: T[] = []
++  const calls: T[] = []
++  const flush = () => {
++    for (const call of calls) rows.push(call)
++    calls.length = 0
++  }
++  for (const item of items) {
++    if (
++      item.content.type === "tool" &&
++      (item.script ? placeScriptChange(detail) : place(item.content)).group === "context"
++    ) {
++      calls.push(item)
++      continue
++    }
++    if (item.content.type !== "reasoning") flush()
++    rows.push(item)
++  }
++  flush()
++  return rows
++}
++
+ /** Where a change a script made to a file shows: under the Edits setting, as a direct edit's file does. */
+--- a/packages/session-ui/src/timeline/projection.ts
++++ b/packages/session-ui/src/timeline/projection.ts
+@@ -18,3 +18,4 @@
+ import {
++  compactActivity,
+   placeContent,
+   placeNotice,
+@@ -587,3 +588,4 @@
+-      const appendGroups = (items: typeof refs) => {
++      const appendGroups = (segment: typeof refs) => {
++        const items = compactActivity(segment, detail, placeOf)
+         let offset = 0
+         groupContent(items, shellToolDefaultOpen, editToolDefaultOpen, commentary, detail, placeOf).forEach((group) => {
+--- a/packages/session-ui/src/timeline-next/projection.ts
++++ b/packages/session-ui/src/timeline-next/projection.ts
+@@ -27,3 +27,4 @@
+ import {
++  compactActivity,
+   hidesActivity,
+   placeNotice,
+@@ -637,3 +638,4 @@
+-    const appendGroups = (items: typeof refs) => {
++    const appendGroups = (segment: typeof refs) => {
++      const items = compactActivity(segment, detail, place)
+       let offset = 0
+       groupContent(items, place, commentary, detail).forEach((group) => {
