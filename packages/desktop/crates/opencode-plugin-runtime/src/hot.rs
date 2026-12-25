@@ -10,11 +10,11 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 #[cfg(not(target_arch = "wasm32"))]
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, Sender, channel};
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(not(target_arch = "wasm32"))]
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -49,7 +49,7 @@ type Ready = Arc<Mutex<Vec<(String, PathBuf, HotEvent)>>>;
 
 pub struct Watcher {
     #[cfg(not(target_arch = "wasm32"))]
-    _watcher: notify::RecommendedWatcher,
+    _saves: Arc<Sender<(String, PathBuf)>>,
     #[cfg(not(target_arch = "wasm32"))]
     ready: Ready,
     /// Lock-free hint set under `ready` on push and cleared under `ready` when drained empty.
@@ -74,36 +74,17 @@ impl Watcher {
             }
             let ready: Ready = Arc::default();
             let has_ready = Arc::new(AtomicBool::new(false));
-            let (saves, saved) = channel::<(String, PathBuf)>();
-            let watched = dirs.clone();
-            let mut watcher =
-                notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-                    let Ok(event) = event else { return };
-                    if !(event.kind.is_modify()
-                        || event.kind.is_create()
-                        || event.kind.is_remove())
-                    {
-                        return;
-                    }
-                    for path in event.paths {
-                        if let Some((id, _)) = watched.iter().find(|(_, dir)| path.starts_with(dir)) {
-                            saves.send((id.clone(), path)).ok();
-                        }
-                    }
-                })
-                .ok()?;
+            let (send, saved) = channel();
+            let saves = Arc::new(send);
+            let weak = Arc::downgrade(&saves);
             let slot = ready.clone();
             let flag = has_ready.clone();
-            let folders = dirs.clone();
             std::thread::Builder::new()
                 .name("js-hot".to_owned())
-                .spawn(move || compile_saves(&folders, &saved, &slot, &flag, waker.as_ref()))
+                .spawn(move || compile_saves(&dirs, weak, &saved, &slot, &flag, waker.as_ref()))
                 .ok()?;
-            for (_, dir) in &dirs {
-                watcher.watch(dir, RecursiveMode::Recursive).ok();
-            }
             Some(Watcher {
-                _watcher: watcher,
+                _saves: saves,
                 ready,
                 has_ready,
             })
@@ -193,6 +174,7 @@ pub(super) fn path_may_affect_snapshot(dir: &std::path::Path, path: &std::path::
 #[cfg(not(target_arch = "wasm32"))]
 fn compile_saves(
     folders: &[(String, PathBuf)],
+    saves: Weak<Sender<(String, PathBuf)>>,
     saved: &Receiver<(String, PathBuf)>,
     slot: &Ready,
     has_ready: &AtomicBool,
@@ -210,6 +192,35 @@ fn compile_saves(
             Some((plugin_id.clone(), (prepared.hash, id, prepared.compiled)))
         })
         .collect();
+    // FSEvents can block for seconds per folder during registration and teardown.
+    // Keep the native watcher on this worker. Only the UI handle owns the sender:
+    // replacing it disconnects recv() and releases the old watcher off-thread.
+    let watched = folders.to_vec();
+    let events = saves.clone();
+    let Ok(mut watcher) = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+        let Ok(event) = event else { return };
+        if !(event.kind.is_modify() || event.kind.is_create() || event.kind.is_remove()) {
+            return;
+        }
+        let Some(send) = events.upgrade() else { return };
+        for path in event.paths {
+            if let Some((id, _)) = watched.iter().find(|(_, dir)| path.starts_with(dir)) {
+                send.send((id.clone(), path)).ok();
+            }
+        }
+    }) else {
+        return;
+    };
+    for (id, dir) in folders {
+        if saves.strong_count() == 0 {
+            return;
+        }
+        if watcher.watch(dir, RecursiveMode::Recursive).is_ok() {
+            // Recheck against the initial snapshot for edits made while registering.
+            let Some(send) = saves.upgrade() else { return };
+            send.send((id.clone(), dir.clone())).ok();
+        }
+    }
     let push = |events: Vec<(String, PathBuf, HotEvent)>| {
         {
             let mut r = slot.lock().unwrap_or_else(|e| e.into_inner());
