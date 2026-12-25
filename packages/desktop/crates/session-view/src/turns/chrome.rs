@@ -257,7 +257,7 @@ pub(super) fn build_planned_step_in_transcript(
 ) -> Option<StepBuildResult> {
     let index = skip + j;
     let at = &items.at;
-    let (i, n) = items.runs[index];
+    let (i, n) = items.run(index);
     let messages = all_messages.get(span)?;
     let steps: Vec<Step> = at
         .get(i..i + n)?
@@ -573,7 +573,7 @@ fn step_ver(ctx: &StepMemoCtx<'_>, messages: &[Message], items: &GroupPlan, (ski
     let index = skip + j;
     let flags = *items.run_flags.get(index)?;
     if crate::timeline::EAGER_ROWS.get() || flags & plan::RUN_SKIP_MEMO != 0 { return None; }
-    let &(i, n) = items.runs.get(index)?;
+    let (i, n) = items.run(index);
     let (locs, row_key, is_last) = (items.at.get(i..i + n)?, items.keys.get(index)?.as_str(), j + 1 == count);
     let (touched, (_, live, _, script_diffs)) = (!ctx.expanded.none_touched(), ctx.geom);
     let mut h = DefaultHasher::new();

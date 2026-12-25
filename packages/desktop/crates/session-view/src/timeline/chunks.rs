@@ -474,7 +474,7 @@ pub(super) fn phase_rows(
             pt,
             detail: Box::new(TurnRow {
                 block: i as u32,
-                edges: rhythm::block_edges(&b, tiles),
+                edges: rhythm::block_edges(&b, tiles, shimmers),
                 kind,
                 live: block_live,
                 has_mcp_app: match &b {

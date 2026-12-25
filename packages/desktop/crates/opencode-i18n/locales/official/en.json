@@ -2176,7 +2176,7 @@
   "settings.timeline.collapsed.label": "{{activity}} collapsed",
   "settings.timeline.custom": "Custom",
   "settings.timeline.description": "Choose how much detail appears in the session timeline.",
-  "settings.timeline.description.compact": "Show subagents separately. Group other activity with details collapsed.",
+  "settings.timeline.description.compact": "Show thought summaries above grouped activity. Show subagents separately.",
   "settings.timeline.description.custom": "Uses advanced settings.",
   "settings.timeline.description.detailed": "Expand shell output and edits. Show subagents separately and group other activity.",
   "settings.timeline.description.everything": "Show all activity separately. Expand shell output, edits, and thinking.",

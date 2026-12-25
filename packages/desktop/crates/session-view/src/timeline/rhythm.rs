@@ -96,6 +96,8 @@ pub struct Edges {
     /// Bit-packed `Who` (0..2), `Item` (2), `reports` (3), `assistant_part` (4), `tile` (5),
     /// and script role (6..8).
     flags: u8,
+    /// Short thought rendered directly, without a disclosure header.
+    pub(super) summary: bool,
 }
 
 const _: () = assert!(std::mem::size_of::<Edges>() == 16);
@@ -170,7 +172,7 @@ impl Edges {
 
 const fn edges(who: Who, item: Item, inset: f32) -> Edges {
     let flags = (who as u8) | if matches!(item, Item::Line) { FLAG_ITEM_LINE } else { 0 };
-    Edges { top: inset, bottom: inset, script_tag: 0, flags }
+    Edges { top: inset, bottom: inset, script_tag: 0, flags, summary: false }
 }
 
 const TILE_EDGES: Edges = edges(Who::Agent, Item::Line, crate::activity::tiles::TILE_INSET)
@@ -383,7 +385,7 @@ fn prose_edges(body: &opencode_kit::model::ProseText) -> Edges {
 
 /// Block `b`'s place in the rhythm, which its row keeps from the fold that made it
 /// (`RowContent::Turn`'s `detail.edges`), so spacing a turn never folds it again.
-pub fn block_edges(b: &Block, tiles: bool) -> Edges {
+pub fn block_edges(b: &Block, tiles: bool, shimmers: bool) -> Edges {
     let part = edges(Who::Agent, Item::Line, LINE_INSET).with_flag(FLAG_ASSISTANT_PART);
     match b {
         Block::Text { body, .. } => prose_edges(body),
@@ -397,6 +399,12 @@ pub fn block_edges(b: &Block, tiles: bool) -> Edges {
             } else {
                 part
             }
+        }
+        Block::Thought { steps, .. } | Block::Group { steps, .. }
+            if !shimmers && turns::short_thought(steps) =>
+        {
+            let (top, bottom) = line_insets(crate::style::summary_font());
+            Edges { top, bottom, summary: true, ..part }
         }
         // A subagent's rows, its reports too, continue the reply (`spacing.ts`'s `reportsBack`
         // counts only events rows).
@@ -484,6 +492,13 @@ fn gap(above: Edges, below: Edges) -> f32 {
     if below.reports() || above.who() != below.who() || below.who() == Who::User {
         L
     } else if above.item() == below.item() {
+        // Stack summaries tightly and give the activity label below them a little room.
+        if above.summary && below.summary {
+            return above.bottom + below.top + crate::style::THOUGHT_RUN_GAP;
+        }
+        if (above.summary || below.summary) && above.assistant_part() && below.assistant_part() {
+            return 12.0;
+        }
         if above.tile() && below.tile() {
             return TILE_STACK;
         }

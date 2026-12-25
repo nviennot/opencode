@@ -151,9 +151,24 @@ fn calls_foot<S: TimelineHost, Id>(
     )
 }
 
-/// Thoughts one after another (`ThoughtRow`, anomalyco/opencode#66349): "Thought" and how long
-/// they took together, opening to each in turn; one thought is the same row. Untouched, it opens
-/// wherever Timeline detail expands thinking, live and settled alike. It reads Thinking while the
+/// Match the phone's single-line summary limit. A UTF-16 unit takes at most three
+/// UTF-8 bytes, so long, compressed notes stay cold when projecting the timeline.
+pub(crate) fn short_thought(steps: &[Step]) -> bool {
+    const LIMIT: usize = 160;
+    let [Step::Thought { body, .. }] = steps else {
+        return false;
+    };
+    if body.len() > 3 * LIMIT {
+        return false;
+    }
+    let body = body.as_cow();
+    let line = body.trim();
+    !line.is_empty() && !line.contains(['\n', '\r']) && line.encode_utf16().count() <= LIMIT
+}
+
+/// Short, finished summaries stand alone. Longer thoughts and runs (`ThoughtRow`,
+/// anomalyco/opencode#66349) show "Thought" and how long they took together, opening to
+/// each in turn. Timeline detail controls whether they start open. It reads Thinking while the
 /// model is writing one of them (`live`, the turn runs), or while the row stands at the end of a
 /// running turn (`thinking`: `TimelineRow.Thinking`). Its first thought's key holds it open or
 /// shut (`row.tsx`: `group.refs[0].partID`), in a group and on its own row alike.
@@ -197,6 +212,9 @@ pub(super) fn thoughts_in_row<S: TimelineHost>(
         thinking,
         &|| s.timeline_detail().expanded(Category::Thinking),
         &|key, parts, secs, thinking, open| {
+            if !thinking && short_thought(steps) {
+                return crate::style::thought_summary::<S>(p, &parts[0].body.as_cow(), secs);
+            }
             reasoning_in_row::<S>(
                 s,
                 p,

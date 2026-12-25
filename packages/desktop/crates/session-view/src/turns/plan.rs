@@ -81,7 +81,10 @@ pub(super) const RUN_OUTPUT_AFTER: u16 = 1 << 12;
 pub(crate) struct GroupPlan {
     pub(super) heading: Heading,
     pub(crate) at: Rc<GroupLocs>,
+    /// Keep runs in transcript order for incremental prefix reuse. Keys, spacing,
+    /// measurements and rendered rows follow the display order.
     pub(crate) runs: Box<[(usize, usize)]>,
+    order: Box<[usize]>,
     pub(super) run_flags: Box<[u16]>,
     pub(super) keys: Box<[String]>,
     pub(super) edges: Box<[(f32, f32)]>,
@@ -154,17 +157,22 @@ impl GroupPlan {
         let mut placement = super::script_output_for_steps(steps, scripts && !s.flatten_code_mode());
         placement.after_changes.extend(extra.iter().copied());
         let runs = plan(steps, prefix).into_boxed_slice();
-        let keys = runs.iter().map(|&(i, _)| item_key(steps, &at, i)).collect();
-        let edges = runs.iter().map(|&(i, n)| {
+        let mut order: Box<[_]> = (0..runs.len()).collect();
+        for section in order.split_mut(|&j| matches!(steps[runs[j].0], Step::Text { .. })) {
+            section.sort_by_key(|&j| !matches!(steps[runs[j].0], Step::Thought { .. }));
+        }
+        let keys = order.iter().map(|&j| item_key(steps, &at, runs[j].0)).collect();
+        let edges = order.iter().map(|&j| {
+            let (i, n) = runs[j];
             let slice = &steps[i..i + n];
             (step_head(slice), s.step_foot(session, live, slice, &placement.after_changes, &placement.output_after))
         }).collect();
         let files = steps.iter().any(|st| file_tool(st) || matches!(st, Step::Change { msg, file, .. }
             if s.is_expandable(session, msg, file)));
         let deps = Rc::new(s.dependencies(session, steps));
-        let run_flags = runs.iter().map(|&(i, n)| compute_run_flags(&steps[i..i + n], &placement.after_changes, &placement.output_after, deps.fallback, &|sl| s.has_open_fallback(session, sl))).collect();
+        let run_flags = order.iter().map(|&j| runs[j]).map(|(i, n)| compute_run_flags(&steps[i..i + n], &placement.after_changes, &placement.output_after, deps.fallback, &|sl| s.has_open_fallback(session, sl))).collect();
         Self {
-            heading, at, runs, run_flags, keys, edges, files, open_thought: s.has_open_thought(steps),
+            heading, at, runs, order, run_flags, keys, edges, files, open_thought: s.has_open_thought(steps),
             after: placement.after_changes.into_iter().map(str::to_owned).collect(),
             output: placement.output_after.into_iter().map(|(k, m)| (k, m.into_owned())).collect(),
             deps,
@@ -179,9 +187,13 @@ impl GroupPlan {
         Self::new_ops(s, session, steps, at, live, extra, prefix)
     }
 
+    pub(super) fn run(&self, row: usize) -> (usize, usize) {
+        self.runs[self.order[row]]
+    }
+
     pub(crate) fn bytes(&self) -> usize {
         size_of::<Self>() + self.heading.bytes() + self.deps.bytes() + size_of_val(&self.at[..]) + size_of::<GroupLocs>()
-            + size_of_val(&*self.runs) + size_of_val(&*self.run_flags) + size_of_val(&*self.edges) + size_of_val(&*self.keys)
+            + size_of_val(&*self.order) + size_of_val(&*self.runs) + size_of_val(&*self.run_flags) + size_of_val(&*self.edges) + size_of_val(&*self.keys)
             + self.keys.iter().map(String::capacity).sum::<usize>()
             + self.after.capacity() * (size_of::<String>() + 1) + self.after.iter().map(String::capacity).sum::<usize>()
             + self.output.capacity() * (size_of::<(String, ScriptOutputMeta)>() + 1)

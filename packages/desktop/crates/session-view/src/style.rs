@@ -26,7 +26,8 @@ mod reasoning;
 mod wrap;
 
 pub(crate) use self::reasoning::{
-    THOUGHT, TRIGGER_INSET, ThoughtStreamMeta, reasoning_in_row, thought_font, thought_height_hint,
+    THOUGHT, THOUGHT_RUN_GAP, TRIGGER_INSET, ThoughtStreamMeta, reasoning_in_row, summary_font,
+    thought_font, thought_height_hint, thought_summary,
 };
 pub use self::reasoning::{ThoughtPart, reasoning, reasoning_at};
 

@@ -28,8 +28,16 @@ pub(crate) fn thought_font() -> TextStyle {
     }
 }
 
-/// Between the thoughts of one row (`timeline-next.css:40-45`: `gap: 12px`).
-const THOUGHT_RUN_GAP: f32 = 12.0;
+pub(crate) fn summary_font() -> TextStyle {
+    if opencode_ui::readability::active() {
+        thought_font().lh(18.0)
+    } else {
+        UI
+    }
+}
+
+/// Keep consecutive summaries together, as in the phone timeline.
+pub(crate) const THOUGHT_RUN_GAP: f32 = 1.0;
 /// Empty vertical overhang on each side of a 16 pt line inside a 28 pt disclosure trigger.
 pub(crate) const TRIGGER_INSET: f32 = 6.0;
 
@@ -52,6 +60,29 @@ pub(crate) struct ThoughtStreamMeta {
     pub(crate) trim: Option<f32>,
 }
 
+/// A short, finished thought needs no disclosure. Keep its duration available on hover.
+pub(crate) fn thought_summary<S: TimelineHost>(p: &Pal, body: &str, secs: Option<i64>) -> El {
+    let font = summary_font();
+    let summary = super::markdown_styled::<S>(
+        p,
+        body.trim(),
+        0.0,
+        false,
+        outline::thought_markdown_style(p, font, font),
+        &[],
+        Vec::new(),
+        None,
+        &[],
+        None,
+        None,
+    );
+    let row = col().w_full().child(summary);
+    let Some(secs) = secs else { return row };
+    let thought = opencode_i18n::t!("ui.message.thought");
+    let duration = crate::turns::elapsed(secs * 1000);
+    row.help(format!("{thought} · {duration}")).help_above()
+}
+
 /// A thought in a tool group, as Desktop's `AssistantReasoningContent` (`message-content.tsx`)
 /// draws it in a compact `BasicTool`: a 28 pt trigger reading "Thought" (plus how long it took
 /// once >= 1 s), or "Thinking" shimmering with its latest heading while it streams shut, the
@@ -68,8 +99,7 @@ pub(crate) struct ThoughtStreamMeta {
 /// duration above the thought hung from the nested rail ([`nested`]).
 ///
 /// Thoughts one after another are one such row (anomalyco/opencode#66349): `parts` in order,
-/// `secs` what they took together, and opening shows each in turn, a paragraph (12) apart
-/// (`timeline-next.css:40-45`, `reasoning-part-run`). `thinking`: the row reads Thinking.
+/// `secs` what they took together, and opening shows each in turn. `thinking`: the row reads Thinking.
 #[allow(clippy::too_many_arguments)]
 pub fn reasoning<S: TimelineHost>(
     s: &S,
@@ -483,7 +513,7 @@ fn reasoning_body_inner(s: &dyn ops::ReasoningOps, p: &Pal, a: ReasoningBodyArgs
     };
     let last_trim = std::cell::Cell::new(0.0_f32);
     let md = |i: usize, part: &ThoughtPart| {
-        let style = outline::thought_markdown_style(p);
+        let style = outline::thought_markdown_style(p, thought_font(), THOUGHT);
         // Finished thoughts skip per-paragraph word reveal; only a live streaming part fades
         // in newly arriving tokens, while the whole expanded section fades in at once below.
         let meta = stream_meta.get(i).copied().unwrap_or_default();
@@ -542,7 +572,7 @@ fn reasoning_body_inner(s: &dyn ops::ReasoningOps, p: &Pal, a: ReasoningBodyArgs
             windowed,
         )
     };
-    // One thought is its words; several stand a paragraph apart, an empty one left out unless
+    // One thought is its words; several stack together, an empty one left out unless
     // the model is writing it (`thought.tsx:73-83`).
     let body = match parts {
         [one] => col().key("thought").w_full().child(md(0, one)),

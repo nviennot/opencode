@@ -14,7 +14,7 @@ use super::super::super::group_hash::{
 };
 use super::super::super::row_height::{self, FLAG_FENCE, FLAG_MATH, FLAG_MERMAID, TextScan};
 use super::super::super::stamp_cache::{self, CacheWrite, TimelineRowCtx};
-use super::super::super::{GroupLocs, Projection, RowSpec, TurnRow, TurnRowKind};
+use super::super::super::{GroupLocs, Projection, RowContent, RowSpec, TurnRow, TurnRowKind};
 use super::super::RowShell;
 use super::super::stream_key::ReasoningPace;
 use super::TurnSpan;
@@ -490,7 +490,11 @@ fn memo_thought_row(
     let (mut has_math, mut has_mermaid, mut has_fence) = (false, false, false);
     let mut stream_meta = Vec::new();
     let mut streaming_meta: Option<ThoughtStreamMeta> = None;
-    let content_hash = if open || shutting {
+    // Inline summaries paint the Markdown even when Thinking defaults to collapsed.
+    let visible = open
+        || shutting
+        || matches!(&c.spec.content, RowContent::Turn { detail, .. } if detail.edges.summary);
+    let content_hash = if visible {
         let mut h = DefaultHasher::new();
         1u8.hash(&mut h);
         for (i, (st, loc)) in steps.iter().zip(group.iter()).enumerate() {
@@ -573,7 +577,7 @@ fn memo_thought_row(
     } else {
         0.0
     };
-    let copied = (open || shutting).then(|| s.copied_stamp());
+    let copied = visible.then(|| s.copied_stamp());
     let ver_hash = hash::hash_thought_ver(hash::ThoughtVerInputs {
         turn_cx,
         content_hash,

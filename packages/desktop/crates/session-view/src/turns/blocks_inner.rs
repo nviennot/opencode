@@ -326,9 +326,8 @@ fn thought_is_open_in(expanded: &Disclosures, default_open: bool, steps: &[Step]
     let Some(Step::Thought { msg, index, .. }) = steps.first() else {
         return false;
     };
-    if !steps
-        .iter()
-        .any(|st| matches!(st, Step::Thought { body, .. } if !body.is_blank()))
+    if super::short_thought(steps)
+        || !steps.iter().any(|st| matches!(st, Step::Thought { body, .. } if !body.is_blank()))
     {
         return false;
     }

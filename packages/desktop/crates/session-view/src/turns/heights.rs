@@ -183,7 +183,7 @@ fn press_group_tail_in<'t>(
         let rows = plan.runs.len();
         // Only resolve rows the backward walk actually measures.
         return crate::disclosure::tail_skip_by(params.vh, rows, |idx| {
-            let (i, n) = plan.runs[idx];
+            let (i, n) = plan.run(idx);
             if let Some(steps) = &prepared.fresh {
                 return (hooks.measure)(&steps[i..i + n], live, &plan);
             }
@@ -230,7 +230,7 @@ fn press_group_tail_in<'t>(
     let plan = (hooks.build_plan)(steps, at, live, &placement.after_changes);
     let rows = plan.runs.len();
     crate::disclosure::tail_skip_by(params.vh, rows, |idx| {
-        let (i, n) = plan.runs[idx];
+        let (i, n) = plan.run(idx);
         (hooks.measure)(&steps[i..i + n], live, &plan)
     })
     .map(|skip| (skip, rows))
@@ -610,7 +610,7 @@ fn thought_run_height_in(
     index: usize,
     steps: &[Step],
 ) -> f32 {
-    if !with_key(format_args!("r-{msg}-{index}"), |key| {
+    if super::short_thought(steps) || !with_key(format_args!("r-{msg}-{index}"), |key| {
         is_open_in(expanded, key, default)
     }) {
         return ROW_MIN_H;
@@ -626,7 +626,7 @@ fn thought_run_height_in(
             continue;
         }
         if non_empty > 0 {
-            body_h += 8.0;
+            body_h += crate::style::THOUGHT_RUN_GAP;
         }
         non_empty += 1;
         if rem == 0 || body_h >= PROSE_MAX_H {

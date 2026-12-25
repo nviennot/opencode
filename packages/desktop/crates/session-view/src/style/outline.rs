@@ -3,14 +3,13 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use rune::{El, col, el, row, text};
+use rune::{El, TextStyle, col, el, row, text};
 use rune_kit::Markdown;
 
 use super::{
     CODE_LINK, CodeLinks, HOVER_FADE, TRIGGER_INSET, ThoughtPart, UI, arrow, content_w, hover_none,
     markdown_style, mix_table_fmt_epoch,
-    reasoning::{THOUGHT, thought_font, thought_height_hint_streaming},
-    thought_height_hint,
+    reasoning::thought_height_hint_streaming, thought_height_hint,
 };
 use crate::focus::FocusExt;
 use crate::palette::Pal;
@@ -241,13 +240,17 @@ pub(super) fn wrap_reasoning_head(
 }
 
 #[inline(never)]
-pub(super) fn thought_markdown_style(p: &Pal) -> rune_kit::MarkdownStyle {
+pub(super) fn thought_markdown_style(
+    p: &Pal,
+    body: TextStyle,
+    heading: TextStyle,
+) -> rune_kit::MarkdownStyle {
     markdown_style(p, p.muted, content_w() - 48.0)
-        .body_font(thought_font())
-        .heading_font(1, THOUGHT)
-        .heading_font(2, THOUGHT)
-        .heading_font(3, THOUGHT)
-        .heading_font(4, THOUGHT)
+        .body_font(body)
+        .heading_font(1, heading)
+        .heading_font(2, heading)
+        .heading_font(3, heading)
+        .heading_font(4, heading)
 }
 
 #[inline(never)]

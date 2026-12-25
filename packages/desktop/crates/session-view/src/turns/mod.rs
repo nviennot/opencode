@@ -9,11 +9,9 @@
 //! timeline order, never counted (anomalyco/opencode#64017). Background shells are events: where
 //! their setting groups them their launch joins the group, else launches one after another share
 //! one events row ("Started 2 shells"), as reports one after another do; a report right after the
-//! group that launched it finishes there. The thought the model is writing stands at
-//! the turn's end as Thinking; finished, it settles where thoughts go. A group names what the
-//! agent did (`activity::label`); one of thoughts alone is those thoughts, without a group.
-//! Thoughts one after another with nothing between read as one thought (anomalyco/opencode#66349),
-//! and while the turn runs the thoughts it ends on read as Thinking until something else shows.
+//! group that launched it finishes there. With separate thinking, thoughts lead each stretch
+//! of activity in order, followed by the calls they describe. With grouped thinking the live
+//! thought stands at the turn's end until it settles into the group.
 
 mod blocks;
 pub(crate) mod heights;
@@ -24,7 +22,7 @@ mod view;
 pub(crate) mod plan;
 
 pub use blocks::{block_row, calls, calls_row, events as events_row, file_run_head_is_card, subagent as subagent_row, thought_row, thoughts};
-pub(crate) use blocks::thought_row_with_stream;
+pub(crate) use blocks::{short_thought, thought_row_with_stream};
 pub use codemode::{output_after_from_script, script_output_for_blocks, script_output_for_steps, script_placement_locs};
 pub use heights::press_group;
 pub(crate) use label_settle::{group_settling, has_due_settle, next_settle_due, note_live_slice, settle_due};
@@ -210,7 +208,8 @@ fn prefixed_step_key(prefix: &str, id: &str, scope: (&str, usize), loc: Loc) -> 
 struct GroupAccum<'a, 'd> {
     scope: (&'d str, usize),
     detail: &'d Detail,
-    out: Vec<Block<'a>>,
+    rows: Vec<Block<'a>>,
+    activity: Vec<Block<'a>>,
     group: Vec<Step<'a>>,
     at: Vec<Loc>,
     key: Option<String>,
@@ -218,7 +217,7 @@ struct GroupAccum<'a, 'd> {
 
 impl<'a, 'd> GroupAccum<'a, 'd> {
     fn new(scope: (&'d str, usize), detail: &'d Detail) -> Self {
-        Self { scope, detail, out: Vec::new(), group: Vec::new(), at: Vec::new(), key: None }
+        Self { scope, detail, rows: Vec::new(), activity: Vec::new(), group: Vec::new(), at: Vec::new(), key: None }
     }
 
     fn flush(&mut self) {
@@ -231,7 +230,7 @@ impl<'a, 'd> GroupAccum<'a, 'd> {
                 let loc = self.at.first().copied().unwrap_or(Loc { entry: 0, part: 0, kind: LocKind::Direct });
                 seeded.unwrap_or_else(|| prefixed_step_key("c-", "", self.scope, loc))
             };
-            self.out.push(Block::Group { key, steps: std::mem::take(&mut self.group), at: std::mem::take(&mut self.at) });
+            self.activity.push(Block::Group { key, steps: std::mem::take(&mut self.group), at: std::mem::take(&mut self.at) });
         }
     }
 
@@ -245,25 +244,25 @@ impl<'a, 'd> GroupAccum<'a, 'd> {
     /// An events block joins the one before it only while nothing came between.
     fn push_event(&mut self, step: Step<'a>, loc: Loc, key: impl FnOnce(&Step<'a>) -> String) {
         let notice = matches!(step, Step::Notice(_));
-        match self.out.last_mut() {
+        match self.activity.last_mut() {
             Some(Block::Events { steps, at: locs, .. }) if events_of_notices(steps) == notice => { steps.push(step); locs.push(loc); }
-            _ => { let key = key(&step); self.out.push(Block::Events { key, steps: vec![step], at: vec![loc] }); }
+            _ => { let key = key(&step); self.activity.push(Block::Events { key, steps: vec![step], at: vec![loc] }); }
         }
     }
 
-    /// The finished thoughts the rows so far end on, at or after `tail_floor`, with nothing after
-    /// them, taken off: the open group's last steps, or the row of thoughts last pushed
-    /// (`trailingThoughts`, `projection.ts:632-637`).
-    fn take_tail(&mut self, tail_floor: u32) -> (Vec<Step<'a>>, Vec<Loc>) {
-        if self.group.is_empty() {
-            if !matches!(self.out.last(), Some(Block::Thought { live: false, at: locs, .. }) if locs.last().is_some_and(|l| l.entry >= tail_floor)) {
-                return (Vec::new(), Vec::new());
-            }
-            return match self.out.pop() {
-                Some(Block::Thought { steps, at, .. }) => (steps, at),
-                _ => (Vec::new(), Vec::new()),
-            };
+    /// Separate thinking rows go straight into the timeline. Hold the calls underneath
+    /// them until prose, a user interaction or the end of this run fixes their position.
+    fn finish_activity(&mut self) {
+        self.flush();
+        if self.rows.is_empty() {
+            std::mem::swap(&mut self.rows, &mut self.activity);
+            return;
         }
+        self.rows.append(&mut self.activity);
+    }
+
+    /// Only grouped thinking needs to be peeled out for the live status row.
+    fn take_tail(&mut self, tail_floor: u32) -> (Vec<Step<'a>>, Vec<Loc>) {
         let from = self.group.iter().zip(self.at.iter()).rposition(|(s, loc)| !matches!(s, Step::Thought { .. }) || loc.entry < tail_floor).map_or(0, |i| i + 1);
         (self.group.split_off(from), self.at.split_off(from))
     }
@@ -281,7 +280,7 @@ impl<'a, 'd> GroupAccum<'a, 'd> {
             if placement != Placement::Hidden {
                 let key = prefixed_step_key("a-", t.id, self.scope, loc);
                 self.flush();
-                self.out.push(Block::Subagent { key, step, at: loc });
+                self.activity.push(Block::Subagent { key, step, at: loc });
             }
             return;
         }
@@ -302,13 +301,13 @@ impl<'a, 'd> GroupAccum<'a, 'd> {
             _ => {
                 self.flush();
                 let kind = if grouped_read(&step) { Calls::Reads } else if !failed && file_tool(&step) { Calls::Files } else { Calls::One };
-                match self.out.last_mut() {
+                match self.activity.last_mut() {
                     Some(Block::Calls { kind: k, steps, at: locs, .. })
                         if *k == kind && (kind == Calls::Files || (kind == Calls::Reads && steps.first().map(source_call_id) == Some(source_call_id(&step)))) =>
                     { steps.push(step); locs.push(loc); }
                     _ => {
                         let key = prefixed_step_key("p-", step.tool_ref().map_or("", |t| t.id), self.scope, loc);
-                        self.out.push(Block::Calls { key, kind, steps: vec![step], at: vec![loc] });
+                        self.activity.push(Block::Calls { key, kind, steps: vec![step], at: vec![loc] });
                     }
                 }
             }
@@ -336,9 +335,9 @@ impl<'a, 'd> GroupAccum<'a, 'd> {
                 continue;
             }
             self.flush();
-            match self.out.last_mut() {
+            match self.activity.last_mut() {
                 Some(Block::Calls { kind: Calls::Files, steps, at: locs, .. }) => { steps.push(step); locs.push(loc); }
-                _ => self.out.push(Block::Calls { key: make_key("p-"), kind: Calls::Files, steps: vec![step], at: vec![loc] }),
+                _ => self.activity.push(Block::Calls { key: make_key("p-"), kind: Calls::Files, steps: vec![step], at: vec![loc] }),
             }
         }
     }
@@ -451,6 +450,7 @@ pub(crate) fn fold_turn<'a>(
     let execute_block = script_diffs && !flatten_code_mode;
     let commentary = commentary(entries, phase == Phase::Settled);
     let mut acc = GroupAccum::new(scope, detail);
+    let separate = detail.placement(Category::Thinking) == Placement::Separate;
     let last = entries.iter().rposition(|e| matches!(e, Entry::Step(_)));
     let (mut ends_on_thought, mut tail_floor) = (false, 0u32);
     for (mi, e) in entries.iter().enumerate() {
@@ -464,7 +464,7 @@ pub(crate) fn fold_turn<'a>(
                 if let Some(ev) = events::notice_event(n) {
                     if ev.kind == events::Kind::Subagent {
                         acc.flush();
-                        acc.out.push(Block::Subagent { key: prefixed_step_key("a-", &n.id, scope, loc), step: Step::Notice(n), at: loc });
+                        acc.activity.push(Block::Subagent { key: prefixed_step_key("a-", &n.id, scope, loc), step: Step::Notice(n), at: loc });
                     } else if !ev.failed && launched(&acc.group, &ev) {
                         acc.group.push(Step::Notice(n));
                         acc.at.push(loc);
@@ -486,7 +486,12 @@ pub(crate) fn fold_turn<'a>(
             }
             Entry::Skip => continue,
             Entry::Idle if phase == Phase::Interrupted && last.is_some_and(|i| mi > i) => continue,
-            Entry::Idle => { ends_on_thought = false; tail_floor = mi as u32 + 1; continue; }
+            Entry::Idle => {
+                if separate { acc.finish_activity(); }
+                ends_on_thought = false;
+                tail_floor = mi as u32 + 1;
+                continue;
+            }
             Entry::Step(a) => *a,
         };
         let halted = step_halted(a);
@@ -509,14 +514,15 @@ pub(crate) fn fold_turn<'a>(
                         Placement::Hidden => {}
                         Placement::Grouped => acc.push_grouped(|| text_key(scope, &a.id, loc, placement, n), Step::Text { body: text }, loc),
                         Placement::Separate => {
-                            acc.flush();
-                            acc.out.push(Block::Text { key: text_key(scope, &a.id, loc, placement, n), body: text, msg: mi, part: pi, live: is_last });
+                            acc.finish_activity();
+                            acc.rows.push(Block::Text { key: text_key(scope, &a.id, loc, placement, n), body: text, msg: mi, part: pi, live: is_last });
                         }
                     }
                 }
                 Part::Reasoning { text, started, completed } => {
                     let n = thoughts;
                     thoughts += 1;
+                    if separate && text.is_blank() && !is_last { continue; }
                     ends_on_thought = live_thinking_shows(detail);
                     if !ends_on_thought { continue; }
                     let loc = Loc { entry: mi as u32, part: pi as u32, kind: LocKind::Thought(n as u32) };
@@ -526,43 +532,20 @@ pub(crate) fn fold_turn<'a>(
                         if a.id.is_empty() { ["c-", fallback_step_id(scope, loc).as_str(), "-", s].concat() } else { ["c-", a.id.as_str(), "-", s].concat() }
                     };
                     let step = Step::thought(&a.id, n, text, *started, completed.get());
-                    // The thought the model is writing stands at the end of the turn, even before
-                    // its first words (`textShows`, `stepEvent`'s `reasoning`), after the finished
-                    // thoughts it follows with nothing between (`projection.ts:568-575`, `before`).
-                    let grouped = detail.placement(Category::Thinking) == Placement::Grouped;
-                    // A thought that ended with no words still ends the running turn: it reads as
-                    // Thinking until the next part arrives, rather than leaving its row for a
-                    // moment before that part takes it. Grouped falls through and `take_tail`
-                    // peels nonblank thoughts into their own measured row.
-                    if !grouped && is_last && (completed.is_none() || text.is_blank()) {
-                        let (mut steps, mut locs) = acc.take_tail(tail_floor);
-                        acc.flush();
-                        steps.push(step);
-                        locs.push(loc);
-                        acc.out.push(Block::Thought { key: thought_row_key(&steps, &locs, scope), steps, at: locs, live: true });
+                    if separate {
+                        // Keep each summary's key and duration. Leaving the tool group open
+                        // lets a single activity label count calls across all these thoughts.
+                        let key = thought_row_key(std::slice::from_ref(&step), &[loc], scope);
+                        acc.rows.push(Block::Thought { key, steps: vec![step], at: vec![loc], live: false });
                         continue;
                     }
                     if text.is_blank() {
                         // It still seeds the activity group's key, as it did while it ran, so
                         // the group a call after it opens is the row its Thinking stood on.
-                        if grouped && acc.group.is_empty() && acc.key.is_none() { acc.key = Some(seed_key()); }
+                        if acc.group.is_empty() && acc.key.is_none() { acc.key = Some(seed_key()); }
                         continue;
                     }
-                    match detail.placement(Category::Thinking) {
-                        Placement::Grouped => acc.push_grouped(seed_key, step, loc),
-                        // A thought right after a row of thoughts joins it (`projection.ts:956-988`).
-                        _ if acc.group.is_empty() && matches!(acc.out.last(), Some(Block::Thought { live: false, at: locs, .. }) if locs.last().is_some_and(|l| l.entry >= tail_floor)) => {
-                            if let Some(Block::Thought { steps, at: locs, .. }) = acc.out.last_mut() {
-                                steps.push(step);
-                                locs.push(loc);
-                            }
-                        }
-                        _ => {
-                            acc.flush();
-                            let (steps, locs) = (vec![step], vec![loc]);
-                            acc.out.push(Block::Thought { key: thought_row_key(&steps, &locs, scope), steps, at: locs, live: false });
-                        }
-                    }
+                    acc.push_grouped(seed_key, step, loc);
                 }
                 Part::Tool(t) => {
                     let (id, name, status, files, payload) = (&*t.id, t.name.as_str(), &t.status, t.files(), &t.payload);
@@ -594,8 +577,8 @@ pub(crate) fn fold_turn<'a>(
                     ends_on_thought = false;
                     if rule.alone {
                         if !matches!(status, ToolStatus::Pending | ToolStatus::Running) {
-                            acc.flush();
-                            acc.out.push(Block::Question { id, status, payload, at: Loc { entry: mi as u32, part: pi as u32, kind: LocKind::Direct } });
+                            acc.finish_activity();
+                            acc.rows.push(Block::Question { id, status, payload, at: Loc { entry: mi as u32, part: pi as u32, kind: LocKind::Direct } });
                         }
                         continue;
                     }
@@ -605,18 +588,24 @@ pub(crate) fn fold_turn<'a>(
             }
         }
         if halted && !(phase == Phase::Interrupted && Some(mi) == last) {
+            if separate { acc.finish_activity(); }
             ends_on_thought = false;
             tail_floor = mi as u32 + 1;
         }
     }
-    let (tail, tail_at) = if phase != Phase::Settled && ends_on_thought { acc.take_tail(tail_floor) } else { (Vec::new(), Vec::new()) };
-    acc.flush();
-    // A grouped thought with ink owns the same measured disclosure as a separate
-    // thought. Stop only retires its shimmer; the clip and sticky anchor stay put.
-    if !tail.is_empty() {
-        acc.out.push(Block::Thought { key: thought_row_key(&tail, &tail_at, scope), steps: tail, at: tail_at, live });
+    if separate {
+        if live && ends_on_thought && let Some(Block::Thought { live: thinking, .. }) = acc.rows.last_mut() {
+            *thinking = true;
+        }
+        acc.finish_activity();
+        return acc.rows;
     }
-    acc.out
+    let (tail, tail_at) = if phase != Phase::Settled && ends_on_thought { acc.take_tail(tail_floor) } else { (Vec::new(), Vec::new()) };
+    acc.finish_activity();
+    if !tail.is_empty() {
+        acc.rows.push(Block::Thought { key: thought_row_key(&tail, &tail_at, scope), steps: tail, at: tail_at, live });
+    }
+    acc.rows
 }
 
 /// The turn's commentary (`turnCommentary`, `session-ui/src/timeline/commentary.ts`,
