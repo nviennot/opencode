@@ -423,6 +423,19 @@ inherits = "dev"
 debug = 0
 codegen-units = 64
 
+# Rune 591bc516d5 can panic in SnapPhase::step_paint while animating a
+# bottom-pinned view. These crates share fields and hooks gated by
+# cfg(debug_assertions), so they must agree with rune-runtime. Remove
+# these overrides once Rune fixes the stationary-phase assertion.
+[profile.dev-fast.package]
+rune = { debug-assertions = false, overflow-checks = true }
+rune-devtools = { debug-assertions = false, overflow-checks = true }
+rune-el = { debug-assertions = false, overflow-checks = true }
+rune-host = { debug-assertions = false, overflow-checks = true }
+rune-runtime = { debug-assertions = false, overflow-checks = true }
+rune-runtime-a11y = { debug-assertions = false, overflow-checks = true }
+rune-runtime-paint = { debug-assertions = false, overflow-checks = true }
+
 # Near-release runtime speed at a fraction of fat-LTO's ~10 GB RAM and 25-60 min build time.
 [profile.release-thin]
 inherits = "release"
