@@ -32,7 +32,9 @@ export const stage = Effect.fn("SessionRevert.stage")(function* (input: {
   const bus = yield* Bus.Service
 
   return yield* Effect.gen(function* () {
-    const revertFiles = input.files !== false
+    // Plain undo moves only the message boundary. Keep any staged file revert intact for /redo.
+    const pending = input.files === undefined ? input.session.revert : undefined
+    const revertFiles = input.files === true
     const next = yield* plan(database.db, {
       sessionID: input.session.id,
       messageID: input.messageID,
@@ -44,7 +46,7 @@ export const stage = Effect.fn("SessionRevert.stage")(function* (input: {
       ? (input.session.revert?.snapshot ?? (yield* snapshot.capture()))
       : input.session.revert?.snapshot
     const restore = new Map<RelativePath, Snapshot.ID>()
-    if (original) {
+    if (original && !pending) {
       for (const file of input.session.revert?.files ?? []) restore.set(RelativePath.make(file.file), original)
     }
     if (revertFiles) for (const [file, tree] of next) restore.set(file, tree)
@@ -56,10 +58,10 @@ export const stage = Effect.fn("SessionRevert.stage")(function* (input: {
             to: (yield* snapshot.capture()) ?? original,
             paths: Array.from(next.keys()),
           })
-        : []
+        : (pending?.files ?? [])
     const revert = {
       messageID: input.messageID,
-      snapshot: revertFiles ? original : undefined,
+      snapshot: revertFiles ? original : pending?.snapshot,
       files,
     } satisfies SessionSchema.Info["revert"]
     yield* bus.publish(SessionEvent.RevertEvent.Staged, {

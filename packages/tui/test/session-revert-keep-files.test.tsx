@@ -67,12 +67,12 @@ async function open(revert?: Record<string, unknown>) {
   return { app, menu, staged, nextStage }
 }
 
-test("Revert (keep files) stages with files: false and restores the prompt", async () => {
+test("Revert defaults to keeping files and restores the prompt", async () => {
   const { app, menu, nextStage } = await open()
   await using _ = app
   expect(menu).toContain("undo messages only")
 
-  await app.mockInput.typeText("keep files")
+  await app.mockInput.typeText("Revert")
   await app.waitForFrame((frame) => !frame.includes("Jump to") && frame.includes("Revert (keep files)"))
   app.mockInput.pressEnter()
 
@@ -80,15 +80,15 @@ test("Revert (keep files) stages with files: false and restores the prompt", asy
   await app.waitForFrame((frame) => frame.split(ask.text).length - 1 === 2)
 })
 
-test("Revert stages with default file restore and restores the prompt", async () => {
+test("Revert (including files) explicitly requests file restore", async () => {
   const { app, nextStage } = await open()
   await using _ = app
 
-  await app.mockInput.typeText("Revert")
-  await app.waitForFrame((frame) => !frame.includes("Jump to") && frame.includes("undo messages and file changes"))
+  await app.mockInput.typeText("including files")
+  await app.waitForFrame((frame) => !frame.includes("Jump to") && frame.includes("undo messages and edits"))
   app.mockInput.pressEnter()
 
-  expect(await nextStage.promise).toEqual({ messageID: ask.id })
+  expect(await nextStage.promise).toEqual({ messageID: ask.id, files: true })
   await app.waitForFrame((frame) => frame.split(ask.text).length - 1 === 2)
 })
 

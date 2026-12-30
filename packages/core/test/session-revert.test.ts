@@ -105,7 +105,7 @@ describe("Session.revert files", () => {
           })
 
           yield* Effect.promise(() => Bun.write(path.join(directory, "unrelated.txt"), "Keep this later edit.\n"))
-          const reverted = yield* session.revert.stage({ sessionID: created.id, messageID: prompt.id })
+          const reverted = yield* session.revert.stage({ sessionID: created.id, messageID: prompt.id, files: true })
           expect({
             original: yield* Effect.promise(() => Bun.file(original).exists()),
             renamed: yield* Effect.promise(() => Bun.file(renamed).exists()),
@@ -132,7 +132,7 @@ describe("Session.revert files", () => {
     { timeout: 15_000 },
   )
 
-  it.live("preserves edits made after staging files: false when later staging and clearing a file revert", () =>
+  it.live("keeps edits by default and only restores files on explicit request", () =>
     Effect.gen(function* () {
       const tmp = yield* tmpdirScoped()
       const directory = path.join(tmp.path, "project")
@@ -181,19 +181,23 @@ describe("Session.revert files", () => {
         const metadataOnly = yield* session.revert.stage({
           sessionID: created.id,
           messageID: prompt.id,
-          files: false,
         })
         expect(metadataOnly.snapshot).toBeUndefined()
         expect(metadataOnly.files).toEqual([])
         expect(yield* Effect.promise(() => Bun.file(tracked).text())).toBe("Assistant edit.\n")
 
-        yield* Effect.promise(() => Bun.write(tracked, "User edit after files:false.\n"))
-        const withFiles = yield* session.revert.stage({ sessionID: created.id, messageID: prompt.id })
+        yield* Effect.promise(() => Bun.write(tracked, "User edit after undo.\n"))
+        const withFiles = yield* session.revert.stage({ sessionID: created.id, messageID: prompt.id, files: true })
         expect(withFiles.snapshot).toBeDefined()
         expect(yield* Effect.promise(() => Bun.file(tracked).text())).toBe("Original content.\n")
 
+        // Moving the message boundary must not undo a pending file revert.
+        const moved = yield* session.revert.stage({ sessionID: created.id, messageID: prompt.id })
+        expect(moved.snapshot).toBe(withFiles.snapshot)
+        expect(yield* Effect.promise(() => Bun.file(tracked).text())).toBe("Original content.\n")
+
         yield* session.revert.clear(created.id)
-        expect(yield* Effect.promise(() => Bun.file(tracked).text())).toBe("User edit after files:false.\n")
+        expect(yield* Effect.promise(() => Bun.file(tracked).text())).toBe("User edit after undo.\n")
         expect((yield* session.get(created.id)).revert).toBeUndefined()
       }).pipe(Effect.provide(LocationServiceMap.Service.get(created.location)))
     }),

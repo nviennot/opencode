@@ -56,12 +56,12 @@ impl Menu {
             SelectOption::new("Jump to", "message.jump")
                 .description("view message in session")
                 .on_select(|dialogs| dialogs.clear()),
-            SelectOption::new("Revert", "session.revert")
-                .description("undo messages and file changes")
-                .on_select(action(revert_with_files)),
             SelectOption::new("Revert (keep files)", "session.revert.keep-files")
                 .description(keep_description)
                 .on_select(action(revert_keep_files)),
+            SelectOption::new("Revert (including files)", "session.revert")
+                .description("undo messages and edits")
+                .on_select(action(revert_with_files)),
             SelectOption::new("Copy", "message.copy").description("message text to clipboard").on_select(action(copy)),
             SelectOption::new("Fork", "session.fork").description("create a new session").on_select(action(fork)),
         ]
@@ -92,7 +92,7 @@ fn pending_files(tui: &Tui, session: &SessionID) -> bool {
 }
 
 fn revert_with_files(tui: &Tui, dialogs: &Dialogs, session: &SessionID, message: &str) {
-    revert(tui, dialogs, session, message, None);
+    revert(tui, dialogs, session, message, Some(true));
 }
 
 fn revert_keep_files(tui: &Tui, dialogs: &Dialogs, session: &SessionID, message: &str) {

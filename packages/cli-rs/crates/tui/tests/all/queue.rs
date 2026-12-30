@@ -243,7 +243,7 @@ fn message_actions_revert_and_fork() {
     let kit = Kit::new(vec![]);
     kit.click("Read the parser");
     let screen = kit.wait_for("Search actions");
-    for option in ["Jump to", "Revert", "Revert (keep files)", "Copy", "Fork"] {
+    for option in ["Jump to", "Revert (keep files)", "Revert (including files)", "Copy", "Fork"] {
         assert!(screen.contains(option), "{option}: {screen}");
     }
     kit.app.press("enter");
@@ -252,9 +252,12 @@ fn message_actions_revert_and_fork() {
 
     kit.click("Read the parser");
     kit.wait_for("Search actions");
-    kit.app.press("down");
+    kit.app.type_text("including files");
+    kit.wait_gone("Jump to");
     kit.app.press("enter");
-    assert_eq!(kit.wait_writes(1), [r#"POST /api/session/ses_a/revert/stage {"messageID":"msg_01"}"#]);
+    let writes = kit.wait_writes(1);
+    let body = writes[0].strip_prefix("POST /api/session/ses_a/revert/stage ").unwrap();
+    assert_eq!(serde_json::from_str::<Value>(body).unwrap(), json!({ "messageID": "msg_01", "files": true }));
     let found = kit.app.wait_until(WAIT, || kit.prompt_text() == "Read the parser");
     assert!(found, "{:?}", kit.prompt_text());
 
@@ -275,8 +278,7 @@ fn message_actions_revert_keep_files() {
     kit.click("Read the parser");
     let screen = kit.wait_for("Search actions");
     assert!(screen.contains("undo messages only"), "{screen}");
-    kit.app.type_text("keep files");
-    kit.wait_gone("Jump to");
+    kit.app.press("down");
     kit.app.press("enter");
     let writes = kit.wait_writes(1);
     assert_eq!(writes.len(), 1, "{writes:?}");
