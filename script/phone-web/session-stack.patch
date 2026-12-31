@@ -1,6 +1,14 @@
 --- a/packages/app/src/shell/titlebar/titlebar.tsx
 +++ b/packages/app/src/shell/titlebar/titlebar.tsx
-@@ -39,14 +39,10 @@
+@@ -14,6 +14,7 @@
+ import { useLanguage } from "@/runtime/i18n/language"
+ import { useSettings } from "@/settings/model"
+ import { useProjectNavigation } from "@/shell/project-navigation"
++import { HomeOverview } from "@/home/route"
+ import { useProjectBrowser } from "@/home/projects/browse"
+ import { useProjectStart } from "@/home/projects/start"
+ import { WindowsAppMenu } from "./windows-menu"
+@@ -39,14 +40,10 @@
  import { readSessionTabsRemovedDetail, SESSION_TABS_REMOVED_EVENT } from "@/shell/titlebar/session-events"
  import { useGlobal } from "@/runtime/server/runtime"
  import { ServerConnection, useServers } from "@/runtime/server/registry"
@@ -16,7 +24,16 @@
  import { RecentlyClosedTabsMenu } from "./recently-closed-tabs-menu"
  import { SidebarAction, useSidebarHomeLabel } from "./sidebar-action"
  import { useSettingsCommand, useSettingsDialog } from "@/settings/command"
-@@ -202,13 +198,10 @@
+@@ -55,6 +52,8 @@
+ import { createAutoTabSections } from "./auto-tab-sections"
+ import {
+   INITIAL_MOBILE_TABS_STATE,
++  selectMobileDrawerOpen,
++  selectMobileHome,
+   selectMobileTabsOpen,
+   transitionMobileTabs,
+   type MobileTabsEvent,
+@@ -202,13 +201,10 @@
          "order-last": bottom(),
        }}
        style={{
@@ -34,7 +51,7 @@
              : undefined,
          "padding-top": bottom()
            ? "0px"
-@@ -258,7 +251,6 @@
+@@ -258,7 +254,6 @@
              const tabsStoreActions = tabs
 
              const routeSync = createRouteTabSync()
@@ -42,7 +59,22 @@
              const session = routeSync.session
              const currentTab = routeSync.currentTab
              createNavigationSwitch(currentTab)
-@@ -657,36 +649,34 @@
+@@ -643,11 +638,13 @@
+             }
+
+             const closeMobileTabs = () => dispatchMobileTabs({ type: "close" })
++            const mobileHome = createMemo(() => selectMobileHome(mobileTabsState()))
++            const drawerOpen = createMemo(() => selectMobileDrawerOpen(mobileTabsState()))
+             const mobileTabsOpen = createMemo(() => selectMobileTabsOpen(mobileTabsState()))
+
+             // A replacement session or draft must not focus its composer behind the drawer.
+             createEffect(() => {
+-              if (!mobileTabsOpen()) return
++              if (!drawerOpen()) return
+               const main = document.querySelector("main")
+
+               if (!main || main.inert) return
+@@ -657,35 +654,33 @@
                })
              })
 
@@ -75,31 +107,30 @@
 
 -            const currentTitle = () => {
 -              const tab = currentTab()
+-
+-              if (!tab) return language.t("home.title")
 +            // The drawer still lists every saved draft. Only the compact header collapses them.
 +            const stackTabs = createMemo(() => {
 +              if (!mobile()) return []
 +              const draft = mobileDraft()
 
--              if (!tab) return language.t("home.title")
-+              return tabs.visible.filter((item) => item.type === "session" || item === draft)
-+            })
-
 -              if (tab.type === "draft") return language.t("session.tab.session")
 -              const value = session()
-+            // Reuse the same strip in both places so tabs have one set of shortcuts and background subscriptions.
-+            let stack!: HTMLDivElement
-+            let drawer!: HTMLDivElement
++              return tabs.visible.filter((item) => item.type === "session" || item === draft)
++            })
 
 -              return sessionTabTitle(
 -                value ? value.title : tabs.info[tabKey(tab)]?.title,
 -                language.t("session.tab.session"),
 -              )
 -            }
--
++            // Reuse the same strip in both places so tabs have one set of shortcuts and background subscriptions.
++            let stack!: HTMLDivElement
++            let drawer!: HTMLDivElement
+
              createEffect(on(path, (path) => dispatchMobileTabs({ type: "route.changed", path }), { defer: true }))
              createEffect(
-               on(mobile, (value) => dispatchMobileTabs({ type: "viewport.changed", mobile: value }), { defer: true }),
-@@ -801,8 +791,9 @@
+@@ -801,8 +796,9 @@
                      return (
                        <div
                          ref={titlebarRow}
@@ -110,10 +141,12 @@
                            "pt-[max(0px,calc(8px-env(safe-area-inset-top,0px)))]":
                              !bottom() && !windows() && !mobileTop(),
                            "pb-[max(0px,calc(8px-var(--shell-safe-area-bottom,var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px)))))]":
-@@ -836,67 +827,53 @@
+@@ -835,68 +831,83 @@
+                           when={!mobile()}
                            fallback={
                              <MobileDrawer
-                               open={mobileTabsOpen()}
+-                              open={mobileTabsOpen()}
++                              open={drawerOpen()}
 +                              returnFocus={() =>
 +                                stack?.querySelector<HTMLElement>(
 +                                  '[data-titlebar-tab][data-active="true"] [data-titlebar-tab-link]',
@@ -166,14 +199,19 @@
 +                              <div
 +                                ref={stack}
 +                                data-slot="mobile-session-stack"
++                                data-corvu-no-drag
 +                                class="min-w-0 flex-1"
 +                                data-mobile-tabs
-+                                style={{ "--tab-count": stackTabs().length + (mobileDraft() ? 0 : 1) }}
++                                style={{
++                                  display: layout.route().type === "home" ? "none" : undefined,
++                                  visibility: mobileHome() && drawerOpen() ? "hidden" : undefined,
++                                  "--tab-count": stackTabs().length + (mobileDraft() ? 0 : 1),
++                                }}
 +                              />
 +                              <Show when={!currentTab()}>
 +                                <MobileDrawerTrigger
 +                                  data-slot="mobile-tabs-trigger"
-+                                  class="flex h-11 shrink-0 items-center justify-center rounded-[6px] px-3 text-[13px] font-medium text-v2-text-text-base focus-visible:-outline-offset-2 [app-region:no-drag]"
++                                  class="ms-auto flex h-11 shrink-0 items-center justify-center rounded-[6px] px-3 text-[13px] font-medium text-v2-text-text-base focus-visible:-outline-offset-2 [app-region:no-drag]"
                                  >
 -                                  {currentTitle()}
 -                                </span>
@@ -186,9 +224,37 @@
 +                                </MobileDrawerTrigger>
 +                              </Show>
                                <MobileDrawerContent>
-                                 <MobileDrawerLabel class="sr-only">{language.t("titlebar.tabs")}</MobileDrawerLabel>
-                                 <div data-slot="mobile-tabs-drawer" data-corvu-no-drag>
+-                                <MobileDrawerLabel class="sr-only">{language.t("titlebar.tabs")}</MobileDrawerLabel>
+-                                <div data-slot="mobile-tabs-drawer" data-corvu-no-drag>
 -                                  <div data-slot="mobile-tabs-drawer-list">
++                                <div class={mobileHome() ? "flex shrink-0 items-center justify-between ps-2" : "sr-only"} data-corvu-no-drag>
++                                  <MobileDrawerLabel class="text-[14px] font-medium">
++                                    {language.t(mobileHome() ? "home.title" : "titlebar.tabs")}
++                                  </MobileDrawerLabel>
++                                  <Show when={mobileHome()}>
++                                    <button
++                                      type="button"
++                                      data-slot="mobile-tabs-trigger"
++                                      class="h-10 rounded-[6px] px-3 text-[13px] font-medium text-v2-text-text-base"
++                                      onClick={() => {
++                                        dispatchMobileTabs({ type: "drawer.changed", open: true })
++                                        drawer.querySelector<HTMLElement>("[data-titlebar-tab-link]")?.focus({ preventScroll: true })
++                                      }}
++                                    >
++                                      {language.t("titlebar.tabs")}
++                                    </button>
++                                  </Show>
++                                </div>
++                                <Show when={mobileHome()}>
++                                  <div data-corvu-no-drag class="flex h-[62dvh] min-h-0 flex-col">
++                                    <HomeOverview popup />
++                                  </div>
++                                </Show>
++                                <div
++                                  data-slot="mobile-tabs-drawer"
++                                  data-corvu-no-drag
++                                  style={{ display: mobileHome() ? "none" : undefined }}
++                                >
 +                                  <div ref={drawer} data-slot="mobile-tabs-drawer-list" data-mobile-tabs />
 +                                  <Portal mount={mobileTabsOpen() ? drawer : stack}>
                                      <TitlebarTabStrip
@@ -205,14 +271,12 @@
 +                                      tabs={mobileTabsOpen() ? tabs.visible : stackTabs()}
                                        currentTab={currentTab()}
                                        onNavigate={(tab) => {
-+                                        if (tab === currentTab() && !mobileTabsOpen()) {
-+                                          dispatchMobileTabs({ type: "drawer.changed", open: true })
-+                                          return
-+                                        }
++                                        if (tab === currentTab() && !mobileTabsOpen())
++                                          return dispatchMobileTabs({ type: "home.requested" })
                                          tabs.select(tab)
                                          closeMobileTabs()
                                        }}
-@@ -913,19 +890,7 @@
+@@ -913,19 +924,7 @@
                                        onCloseTabs={(items, keep) => tabsStoreActions.closeTabs(items.map(tabKey), keep)}
                                        onReorder={(keys) => tabsStoreActions.reorder(keys)}
                                      />
@@ -233,6 +297,177 @@
                                    <div class="flex shrink-0 flex-col gap-1 border-t border-v2-border-border-muted pt-2">
                                      <button
                                        type="button"
+--- a/packages/app/src/shell/titlebar/mobile-tabs-machine.ts
++++ b/packages/app/src/shell/titlebar/mobile-tabs-machine.ts
+@@ -6,12 +6,14 @@
+  * fight over focus and history.
+  */
+ export type MobileTabsState =
++  | { readonly status: "home" | "closing-home"; readonly attempt: number }
+   | { readonly status: "closed"; readonly attempt: number }
+   | { readonly status: "open"; readonly attempt: number; readonly successor?: string }
+   | { readonly status: "closing-to-settings"; readonly attempt: number }
+   | { readonly status: "disposed" }
+
+ export type MobileTabsEvent =
++  | { readonly type: "home.requested" }
+   /** The drawer asks to open or close (trigger, swipe, outside tap, Escape). */
+   | { readonly type: "drawer.changed"; readonly open: boolean }
+   /** A tab, Home, New session or Help was picked. */
+@@ -50,6 +52,21 @@
+
+   if (event.type === "disposed") return { state: DISPOSED, effects: closing ? CLEAR : NONE }
+
++  if (event.type === "home.requested") {
++    return { state: { status: "home", attempt: state.attempt }, effects: closing ? CLEAR : NONE }
++  }
++
++  // Keep the Home panel mounted until the exit animation finishes.
++  if (state.status === "home" || state.status === "closing-home") {
++    if ((event.type === "viewport.changed" && !event.mobile) || (event.type === "content.present" && !event.present))
++      return { state: { status: "closed", attempt: state.attempt }, effects: NONE }
++    if (event.type === "drawer.changed" && event.open)
++      return { state: { status: "open", attempt: state.attempt }, effects: NONE }
++    if (event.type === "close" || event.type === "route.changed" || event.type === "drawer.changed")
++      return { state: { status: "closing-home", attempt: state.attempt }, effects: NONE }
++    return unchanged(state)
++  }
++
+   if (event.type === "drawer.changed") {
+     // A close the drawer reports while it slides out to Settings is the one already under way.
+     if (event.open === (state.status === "open") || (closing && !event.open)) return unchanged(state)
+@@ -105,6 +122,14 @@
+   return { state: { status: "closed", attempt: state.attempt }, effects: closing ? OPEN_SETTINGS : NONE }
+ }
+
++export function selectMobileHome(state: MobileTabsState) {
++  return state.status === "home" || state.status === "closing-home"
++}
++
++export function selectMobileDrawerOpen(state: MobileTabsState) {
++  return state.status === "home" || state.status === "open"
++}
++
+ export function selectMobileTabsOpen(state: MobileTabsState) {
+   return state.status === "open"
+ }
+--- a/packages/app/src/home/route.tsx
++++ b/packages/app/src/home/route.tsx
+@@ -32,7 +32,7 @@
+   )
+ }
+
+-function HomeOverview() {
++export function HomeOverview(props: { popup?: boolean }) {
+   const layout = useLayout()
+   const settings = useSettings()
+   const home = createHomeController()
+@@ -42,12 +42,12 @@
+     automations: { open: () => navigate("/automations") },
+   })
+
+-  const sessions = createHomeSessionsController(home)
++  const sessions = createHomeSessionsController(home, props.popup)
+   const search = createHomeSessionSearchController(home, sessions, settings.appearance.homeSearch)
+
+   onMount(() => {
+     // Without a search dialog, Home's search field starts focused.
+-    if (layout.home.searchFocus.take() || settings.appearance.homeSearch()) search.query.focus()
++    if (!props.popup && (layout.home.searchFocus.take() || settings.appearance.homeSearch())) search.query.focus()
+   })
+
+   return (
+@@ -59,7 +59,7 @@
+       // The sidebar already lists sessions in side tabs, List and Sessions, so Home drops its project column and picks
+       // the project from the search field instead. Top tabs have no sidebar and keep Home's column.
+       projectScope={settings.appearance.homeSearch() && settings.appearance.tabLayout() === "vertical"}
+-      providerTip
++      providerTip={!props.popup}
+     />
+   )
+ }
+--- a/packages/app/src/shell/mobile-drawer.tsx
++++ b/packages/app/src/shell/mobile-drawer.tsx
+@@ -21,6 +21,11 @@
+       onContentPresentChange={props.onContentPresentChange}
+       side="bottom"
+       initialFocusEl={props.initialFocus?.()}
++      onInitialFocus={(event) => {
++        // Corvu may schedule a fallback while a nested picker unmounts, before it restores focus.
++        const content = event.currentTarget
++        if (content instanceof HTMLElement && content.contains(document.activeElement)) event.preventDefault()
++      }}
+       finalFocusEl={props.returnFocus?.()}
+       onFinalFocus={props.onFinalFocus}
+       closeOnOutsideFocus={props.closeOnOutsideFocus}
+--- a/packages/app/src/home/projects/view.tsx
++++ b/packages/app/src/home/projects/view.tsx
+@@ -170,7 +170,15 @@
+             <Icon name="chevron-down" class="shrink-0 text-v2-icon-icon-muted" />
+           </Popover.Trigger>
+         </Show>
+-        <Popover.Portal>
++        {/* Keep the picker above the Home sheet and inside its focus boundary. */}
++        <Popover.Portal mount={trigger?.closest('[data-slot="mobile-drawer-content"]') ?? undefined}>
+           <Popover.Content
++            data-corvu-no-drag
++            onKeyDown={(event) => {
++              // Both overlays listen for Escape on document. Dismiss only the picker first.
++              if (event.key !== "Escape" || event.defaultPrevented) return
++              event.preventDefault()
++              setState("open", false)
++            }}
+             aria-label={props.language.t("home.projects")}
+             onCloseAutoFocus={(event) => overlayFocus.restore(event, trigger)}
+--- a/packages/app/src/home/sessions/controller.tsx
++++ b/packages/app/src/home/sessions/controller.tsx
+@@ -64,7 +64,7 @@
+
+ export type OpenSessionOptions = { background?: boolean }
+
+-export function createHomeSessionsController(home: HomeController) {
++export function createHomeSessionsController(home: HomeController, hideOpen = false) {
+   const tabs = useTabs()
+   const dialog = useDialog()
+   const language = useLanguage()
+@@ -252,9 +252,14 @@
+     )
+   })
+
++  const isOpen = (session: SessionInfo) => {
++    const server = home.selection.value().server
++    return !!server && sessionHasOpenTab(tabs.store, server, session)
++  }
++
+   const recordsFor = (sessions: () => SessionInfo[]) =>
+     buildHomeSessionRecords({
+-      sessions,
++      sessions: hideOpen ? () => sessions().filter((session) => !isOpen(session)) : sessions,
+       projectDirectories,
+       projects: home.project.list,
+       resolveProject: (session) => home.server.focusedContext()?.projects.forSession(session),
+@@ -501,7 +506,7 @@
+         if (!ctx) return
+         const result = await lookupHomeSession(ctx, sessionID, signal)
+
+-        if (!result) return
++        if (!result || (hideOpen && isOpen(result))) return
+
+         return buildHomeSessionRecords({
+           sessions: () => [result],
+@@ -566,11 +571,7 @@
+         dialog.show(() => <DeleteDialog server={server} session={session} />),
+     },
+     tab: {
+-      isOpen: (record: HomeSessionRecord) => {
+-        const server = home.selection.value().server
+-
+-        return !!server && sessionHasOpenTab(tabs.store, server, record.session)
+-      },
++      isOpen: (record: HomeSessionRecord) => isOpen(record.session),
+     },
+   }
+ }
 --- a/packages/app/src/shell/titlebar/titlebar.css
 +++ b/packages/app/src/shell/titlebar/titlebar.css
 @@ -41,7 +41,23 @@
@@ -620,7 +855,7 @@
 @@ -1,8 +1,8 @@
  import { expect, test, type Locator, type Page } from "@playwright/test"
 -import { seed, sessionHref, type SeedInput } from "../utils/app"
-+import { draftHref, seed, sessionHref, type SeedInput } from "../utils/app"
++import { draftHref, project, seed, sessionHref, type SeedInput } from "../utils/app"
  import { browseFiles, openFileLauncher } from "../utils/side-panel"
  import { fixture, mockStressTimeline } from "../utils/session-fixture"
 -import { fileNode } from "../utils/workspace"
@@ -628,12 +863,85 @@
 
  // The source and target sessions; the child session is not a home row.
  const rows = 2
-@@ -15,6 +15,197 @@
+@@ -15,6 +15,281 @@
    })
  }
 
 +test.describe("mobile tab stack", () => {
 +  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
++
++  test("switches projects inside Home without leaving the active session", async ({ page }) => {
++    const other = project({ id: "proj_other", directory: "C:/OpenCode/Other" })
++    await openSession(page, {
++      name: "Examples",
++      worktrees: [],
++      projects: [project({ id: "proj_examples", directory: "C:/OpenCode/Examples" }), other],
++      sessions: [
++        { id: "ses_first", title: "Active example" },
++        { id: "ses_second", title: "Another example" },
++        { id: "ses_other", title: "Other session", projectID: other.id, directory: other.worktree },
++      ],
++      seed: { usedProjects: { local: ["proj_examples", other.id] }, tabs: ["ses_first"] },
++    })
++    await page.locator('[data-slot="mobile-session-stack"] [data-active="true"] [data-titlebar-tab-link]').tap()
++    const home = page.getByRole("dialog", { name: "Home", exact: true })
++    const projects = home.getByRole("button", { name: "Projects", exact: true })
++    await expect(home).not.toHaveAttribute("data-transitioning")
++    await projects.tap()
++    const picker = page.getByRole("dialog", { name: "Projects", exact: true })
++    await picker.getByRole("button", { name: / Other$/ }).tap()
++    await expect(projects).toBeFocused()
++    await expect(projects).toContainText("Other")
++    const sessions = home.locator('[data-component="home-session-row"]')
++    await expect(sessions).toHaveCount(1)
++    await expect(sessions).toContainText("Other session")
++    await projects.press("Enter")
++    await expect(picker.getByRole("button", { name: "All projects", exact: true })).toBeFocused()
++    await page.keyboard.press("Escape")
++    await expect(picker).toBeHidden()
++    await expect(projects).toBeFocused()
++    await expect(page).toHaveURL(sessionHref("ses_first"))
++  })
++
++  test("Home excludes open sessions, dismisses above the sheet and opens another session", async ({ page }) => {
++    await openSession(page, {
++      name: "Examples",
++      sessions: [
++        { id: "ses_first", title: "First example" },
++        { id: "ses_second", title: "Second example" },
++        { id: "ses_third", title: "Third example" },
++      ],
++      seed: { tabs: ["ses_first", "ses_second"] },
++    })
++    const stack = page.locator('[data-slot="mobile-session-stack"]')
++    const active = stack.locator('[data-active="true"] [data-titlebar-tab-link]')
++    const home = page.getByRole("dialog", { name: "Home", exact: true })
++    const rows = home.locator('[data-component="home-session-row"]')
++    await active.tap()
++    await expect(home).toBeVisible()
++    await expect(stack).toBeHidden()
++    await expect(rows).toHaveCount(1)
++    await expect(rows).toContainText("Third example")
++    await expect(home).not.toHaveAttribute("data-transitioning")
++    const top = (await home.boundingBox())!.y
++    expect(top).toBeGreaterThan(page.viewportSize()!.height / 4)
++    await page.touchscreen.tap(180, top / 2)
++    await expect(home).toBeHidden()
++    await expect(active).toBeFocused()
++    await expect(page).toHaveURL(sessionHref("ses_first"))
++    await active.tap()
++    await expect(home).not.toHaveAttribute("data-transitioning")
++    const search = home.getByRole("textbox")
++    await search.tap()
++    await search.fill("example")
++    const results = home.getByRole("option")
++    await expect(results).toHaveCount(1)
++    await expect(results).toContainText("Third example")
++    await results.tap()
++    await expect(home).toBeHidden()
++    await expect(page).toHaveURL(sessionHref("ses_third"))
++    await expect(active).toContainText("Third example")
++  })
 +
 +  test("uses one bottom row to create and resume a draft while the other tabs scroll", async ({ page }) => {
 +    const { editor } = await openSession(page, {
@@ -751,6 +1059,7 @@
 +    await expect(titles).toHaveText(["Build", "New session"])
 +    await expect(draft).toHaveAttribute("href", draftHref("draft_build"))
 +    await stack.locator('[data-active="true"] [data-titlebar-tab-link]').tap()
++    await page.locator('[data-slot="mobile-tabs-trigger"]').tap()
 +    const popup = page.getByRole("dialog", { name: "Tabs", exact: true })
 +    await popup.getByRole("link", { name: "Review", exact: true }).tap()
 +    await expect(popup).toBeHidden()
@@ -789,12 +1098,18 @@
 +    await expect(page.getByRole("button", { name: "Tabs", exact: true })).toHaveCount(0)
 +    await active.locator("[data-titlebar-tab-link]").tap()
 +    const popup = page.getByRole("dialog", { name: "Tabs", exact: true })
++    const home = page.getByRole("dialog", { name: "Home", exact: true })
++    await expect(home).toBeVisible()
++    await expect(popup).toBeHidden()
++    const trigger = page.locator('[data-slot="mobile-tabs-trigger"]')
++    await trigger.tap()
 +    await expect(popup.getByRole("button", { name: "Settings", exact: true })).toBeInViewport()
 +    await expect(popup.locator("[data-titlebar-tab-link]").filter({ hasText: "First" })).toBeFocused()
 +    await expect(popup).not.toHaveAttribute("data-transitioning")
 +    await page.keyboard.press("Escape")
 +    await expect(popup).toBeHidden()
 +    await expect(active.locator("[data-titlebar-tab-link]")).toBeFocused()
++    await expect(page).toHaveURL(sessionHref("ses_second"))
 +    await expect(editor).toBeEditable()
 +    await expect(editor).not.toBeFocused()
 +    await close(rows.filter({ hasText: "First" })).tap()
@@ -805,6 +1120,10 @@
 +    await expect(editor).toBeEditable()
 +    await expect(editor).not.toBeFocused()
 +    await active.locator("[data-titlebar-tab-link]").tap()
++    await expect(home).toBeVisible()
++    await expect(stack).toBeHidden()
++    await expect(popup).toBeHidden()
++    await trigger.tap()
 +    await expect(popup).toBeVisible()
 +    await expect(popup).not.toHaveAttribute("data-transitioning")
 +    await expect(popup.getByRole("button", { name: "New session" })).toHaveCount(0)
@@ -818,7 +1137,7 @@
 +    await close(active).tap()
 +    await expect(page).toHaveURL("/")
 +    await expect(rows).toHaveCount(0)
-+    await expect(stack.getByRole("button", { name: "New session" })).toBeInViewport({ ratio: 1 })
++    await expect(page.getByRole("button", { name: "New session", exact: true })).toBeInViewport({ ratio: 1 })
 +    await expect(page.getByRole("button", { name: "Tabs", exact: true })).toBeVisible()
 +  })
 +})
@@ -826,7 +1145,7 @@
  test("mobile session tabs switch views and work with top navigation", async ({
    page,
  }) => {
-@@ -46,7 +237,7 @@
+@@ -46,7 +321,7 @@
 
      const titlebar = page.locator('[data-slot="titlebar-v2"]')
      await expect(titlebar).toHaveCSS("padding-top", "8px")
@@ -835,7 +1154,7 @@
 
      await expect
        .poll(async () => {
-@@ -67,8 +258,13 @@
+@@ -67,8 +342,16 @@
        })
        .toBe(true)
      await expect(page.locator("[data-session-title]")).toHaveCount(0)
@@ -848,45 +1167,82 @@
 +      '[data-slot="mobile-session-stack"] [data-active="true"] [data-titlebar-tab-link]',
 +    )
 +    await activeLink.click()
++    const trigger = page.locator('[data-slot="mobile-tabs-trigger"]')
++    await expect(page.getByRole("dialog", { name: "Home", exact: true })).not.toHaveAttribute("data-transitioning")
++    await trigger.click()
      const drawer = page.getByRole("dialog", { name: "Tabs", exact: true })
      await expect(drawer).toHaveAttribute("data-open", "")
      await expect(drawer).not.toHaveAttribute("data-transitioning")
-@@ -76,7 +272,7 @@
+@@ -76,11 +359,13 @@
      await drawer.getByRole("button", { name: "Settings", exact: true }).click()
      await expect(page.getByTestId("settings-screen")).toBeVisible()
      await page.getByRole("button", { name: "Back to app", exact: true }).click()
 -    await page.getByRole("button", { name: "Tabs", exact: true }).click()
 +    await activeLink.click()
++    await trigger.click()
      await expect(drawer).not.toHaveAttribute("data-transitioning")
      await expect(drawer.getByRole("button", { name: "Settings", exact: true })).toBeInViewport()
      await page.keyboard.press("Escape")
-@@ -156,7 +352,7 @@
+     await expect(drawer).toBeHidden()
++    await expect(activeLink).toContainText(fixture.expected.targetTitle)
+
+     await more.click()
+     await expect(views).toBeVisible()
+@@ -155,19 +440,10 @@
+     await tabs.getByRole("tab", { name: "Session", exact: true }).click()
      await expect(message).toBeVisible()
 
-     // The view resets to Session whenever the routed session changes, including through Home.
+-    // The view resets to Session whenever the routed session changes, including through Home.
 -    const trigger = page.locator('[data-slot="mobile-tabs-trigger"]')
-+    const trigger = activeLink.or(page.locator('[data-slot="mobile-tabs-trigger"]'))
-
-     const openTabs = async () => {
-       await trigger.click()
-@@ -167,7 +363,9 @@
-       await openTabs()
-       await drawer.locator('[data-slot="tab-link"]').filter({ hasText: title }).click()
-       await expect(drawer).toBeHidden()
+-
+-    const openTabs = async () => {
+-      await trigger.click()
+-      await expect(drawer).not.toHaveAttribute("data-transitioning")
+-    }
+-
++    // The view resets when the routed session changes, but survives a dismissed Home sheet.
+     const openTab = async (title: string) => {
+-      await openTabs()
+-      await drawer.locator('[data-slot="tab-link"]').filter({ hasText: title }).click()
+-      await expect(drawer).toBeHidden()
 -      await expect(trigger).toContainText(title)
-+      await expect(
-+        page.locator('[data-slot="mobile-session-stack"] [data-titlebar-tab][data-active="true"]'),
-+      ).toContainText(title)
++      await titlebar.locator("[data-titlebar-tab-link]").filter({ hasText: title }).click()
++      await expect(activeLink).toContainText(title)
      }
 
      await more.click()
-@@ -349,9 +547,14 @@
+@@ -185,12 +461,14 @@
+     await more.click()
+     await views.getByRole("button", { name: "Files", exact: true }).click()
+     await expect(picker).toHaveText("More...")
+-    await openTabs()
+-    await drawer.getByRole("button", { name: "Home", exact: true }).click()
+-    await expect(page).toHaveURL("/")
+-    await expect(drawer).toBeHidden()
+-    await openTab(fixture.expected.sourceTitle)
+-    await expect(picker).toHaveText("Session")
++    await activeLink.press("Enter")
++    const home = page.getByRole("dialog", { name: "Home", exact: true })
++    await expect(home).toBeVisible()
++    await expect(home).not.toHaveAttribute("data-transitioning")
++    await page.keyboard.press("Escape")
++    await expect(home).toBeHidden()
++    await expect(picker).toHaveText("More...")
++    await tabs.getByRole("tab", { name: "Session", exact: true }).click()
+
+     await page.setViewportSize({ width: 1280, height: 900 })
+     await expect(picker).toBeHidden()
+@@ -349,13 +627,17 @@
      await drawer.locator('[data-slot="tab-link"]').filter({ hasText: fixture.expected.sourceTitle }).click()
      await expect(page).toHaveURL(new RegExp(`/session/${fixture.sourceID}$`))
      await expect(drawer).toBeHidden()
 -    await expect(trigger).toContainText(fixture.expected.sourceTitle)
 -    await expect(trigger).toBeFocused()
 -    await trigger.click()
+-    await drawer.getByRole("button", { name: "Home", exact: true }).click()
+-    await expect(page).toHaveURL("/")
+-    await expect(drawer).toBeHidden()
+-    await expect(page.locator('[data-component="home-session-row"]')).toHaveCount(rows)
 +    await expect(
 +      page.locator('[data-slot="mobile-session-stack"] [data-titlebar-tab][data-active="true"]'),
 +    ).toContainText(fixture.expected.sourceTitle)
@@ -895,10 +1251,13 @@
 +    )
 +    await expect(activeLink).toBeFocused()
 +    await activeLink.tap()
-     await drawer.getByRole("button", { name: "Home", exact: true }).click()
-     await expect(page).toHaveURL("/")
-     await expect(drawer).toBeHidden()
-@@ -454,11 +657,12 @@
++    const home = page.getByRole("dialog", { name: "Home", exact: true })
++    await expect(home.getByRole("button", { name: "Projects", exact: true })).toContainText(fixture.project.name)
++    await expect(home.locator('[data-component="home-session-row"]')).toHaveCount(0)
+   })
+
+   test("mobile settings section menu stays above a full-width panel", async ({ page }) => {
+@@ -454,11 +736,12 @@
  ) {
    const client = await page.context().newCDPSession(page)
    await client.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ ...input.from, id: 1 }] })
@@ -949,16 +1308,14 @@
    await expect(submit(page)).toBeEnabled()
 --- a/packages/app/e2e/regression/mobile-timeline-scroll.spec.ts
 +++ b/packages/app/e2e/regression/mobile-timeline-scroll.spec.ts
-@@ -388,12 +388,16 @@
+@@ -388,12 +388,13 @@
          await expect.poll(() => tail.evaluate((element) => element.getBoundingClientRect().top)).toBeGreaterThan(before)
 
          if (width < 768) {
 -          await page.locator('[data-slot="mobile-tabs-trigger"]').click()
-+          await page
-+            .locator('[data-slot="mobile-session-stack"] [data-active="true"] [data-titlebar-tab-link]')
-+            .click()
            await page
-             .locator('[data-slot="mobile-tabs-drawer"]')
+-            .locator('[data-slot="mobile-tabs-drawer"]')
++            .locator('[data-slot="mobile-session-stack"]')
              .locator(`[data-titlebar-tab-link][href$="/session/${second}"]`)
              .click()
 -          await expect(page.locator('[data-slot="mobile-tabs-trigger"]')).toContainText("Second gesture session")
@@ -1080,17 +1437,26 @@
    ):not([data-state="pressed"]):not([data-selected="true"]):not([data-dragging="true"]):not([data-editing="true"]) {
 --- a/packages/app/e2e/regression/command-palette.spec.ts
 +++ b/packages/app/e2e/regression/command-palette.spec.ts
-@@ -624,7 +624,9 @@
+@@ -624,12 +624,16 @@
    }
 
    await page.setViewportSize({ width: 600, height: 800 })
--  await page.locator('[data-slot="mobile-tabs-trigger"]').click()
-+  await page
-+    .locator('[data-slot="mobile-session-stack"] [data-active="true"] [data-titlebar-tab-link]')
-+    .click()
-   await expect(page.locator('[data-slot="mobile-tabs-drawer"] [data-titlebar-tab-link]')).toHaveCount(4)
++  const active = new URL(page.url())
++  await page.locator('[data-slot="mobile-session-stack"] [data-active="true"] [data-titlebar-tab-link]').click()
+   await page.locator('[data-slot="mobile-tabs-trigger"]').click()
+-  await expect(page.locator('[data-slot="mobile-tabs-drawer"] [data-titlebar-tab-link]')).toHaveCount(4)
++  const drawer = page.locator('[data-slot="mobile-tabs-drawer"]')
++  await expect(drawer.locator("[data-titlebar-tab-link]")).toHaveCount(4)
++  const closing = page.locator(`[data-titlebar-tab-link][href="${active.pathname}${active.search}"]`)
++  await closing.click()
++  await expect(page).toHaveURL(active.href)
    await page.setViewportSize({ width: 1280, height: 800 })
    await expect(page.locator('[data-slot="titlebar-tabs"] [data-titlebar-tab-link]')).toHaveCount(4)
+-  const active = new URL(page.url())
+-  const closing = page.locator(`[data-titlebar-tab-link][href="${active.pathname}${active.search}"]`)
+   await expect(closing).toHaveCount(1)
+   await page.keyboard.press("ControlOrMeta+w")
+   await expect(tabs).toHaveCount(3)
 --- a/packages/app/e2e/regression/tabs.spec.ts
 +++ b/packages/app/e2e/regression/tabs.spec.ts
 @@ -471,5 +471,5 @@
@@ -1113,18 +1479,23 @@
 +    toA: press("ControlOrMeta+Alt+ArrowLeft"),
      backToB: clickTab,
    },
-@@ -685,8 +685,9 @@
+@@ -685,13 +685,12 @@
        })
        await page.goto(sessionHref(a.id))
        await page.locator("html").evaluate((element, direction) => element.setAttribute("dir", direction), row.direction)
 -      // The session location bar also names the "Tabs" project, so scope to the titlebar.
 -      await page.locator('[data-slot="titlebar-v2"]').getByRole("button", { name: "Tabs", exact: true }).click()
-+      await page
-+        .locator('[data-slot="mobile-session-stack"] [data-active="true"] [data-titlebar-tab-link]')
-+        .click()
-
+-
++      await page.locator('[data-slot="mobile-session-stack"] [data-active="true"] [data-titlebar-tab-link]').click()
++      await page.locator('[data-slot="mobile-tabs-trigger"]').click()
        const drawer = page.locator('[data-slot="mobile-tabs-drawer"]')
        const tabA = drawer.locator(`[data-titlebar-tab-slot]:has(a[href="${sessionHref(a.id)}"])`)
+       const tabB = drawer.locator(`[data-titlebar-tab-slot]:has(a[href="${sessionHref(b.id)}"])`)
+-      await expect(tabA).toHaveAttribute("data-active", "true")
++      await expect(tabA).toBeVisible()
+       await expect(tabA.locator('[data-slot="tab-close"]')).toBeVisible()
+       await expect(tabB.locator('[data-slot="tab-close"]')).toBeVisible()
+       await expect(tabB.locator('[data-mark="attention"]')).toBeVisible()
 --- a/packages/app/src/shell/titlebar/tab-nav.tsx
 +++ b/packages/app/src/shell/titlebar/tab-nav.tsx
 @@ -536,7 +536,8 @@
@@ -1132,7 +1503,7 @@
          }}
          onMouseDown={(event) => {
 -          // Navigate on mousedown to shave the press-release delay off tab switches.
-+          // Wait for click in the phone stack so releasing the pointer cannot dismiss the popup.
++          // Wait for click in the phone stack so the pointer is released before switching views.
 +          if (event.currentTarget.closest('[data-slot="mobile-session-stack"]')) return
            if (event.button !== 0 || (sidebarSelection && isMacContextClick(event))) return
 
@@ -1153,7 +1524,7 @@
            }}
            onMouseDown={(event) => {
 -            // Navigate on mousedown to shave the press-release delay off tab switches.
-+            // Wait for click in the phone stack so releasing the pointer cannot dismiss the popup.
++            // Wait for click in the phone stack so the pointer is released before switching views.
 +            if (event.currentTarget.closest('[data-slot="mobile-session-stack"]')) return
              if (event.button !== 0 || (sidebarSelection && isMacContextClick(event))) return
 
