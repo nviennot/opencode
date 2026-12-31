@@ -13,7 +13,7 @@ import { useLocation } from "./location"
 import { useStorage } from "./storage"
 import { useTuiPaths } from "./runtime"
 import { newSessionLocation } from "../config/new-session-location"
-import { createSessionRetention } from "@opencode/client/solid"
+import { createSessionRetention, createSessionTabSync } from "@opencode/client/solid"
 import { createProgramStatus, type PendingSession } from "./program-status"
 import { anchorKey, type AnchorTarget } from "../routes/session/anchors"
 import {
@@ -110,9 +110,46 @@ export const { use: useSessionTabs, provider: SessionTabsProvider } = createSimp
       return store.global
     }
 
+    // A local mutation may already be waiting for the file lock when the server replies.
+    // Whichever writer acquires it first must start from the new shared layout, even after the
+    // stream drops: the sync replays later edits against that layout.
+    let incoming: ((draft: TabsState) => void) | undefined
+    const publish = createSessionTabSync({
+      api: () => client.api,
+      stream: () => (enabled() && config.tabs.scope === "global" ? client.connection.stream() : undefined),
+      listen: (handler) => client.event.listen(({ details }) => handler(details)),
+      read: () => store.global.tabs.map((tab) => tab.sessionID),
+      apply(ids, active) {
+        const selected = currentTab()
+        const restore = (draft: TabsState) => {
+          if (incoming !== restore) return
+          incoming = undefined
+          const previous = new Map(draft.tabs.map((tab) => [tab.sessionID, tab]))
+          draft.tabs = ids.map((sessionID) => previous.get(sessionID) ?? { sessionID, title: title(sessionID) })
+        }
+        incoming = restore
+        void updateStore((draft) => restore(draft.global))
+          .then(() => {
+            if (!active() || !selected || current() !== selected.sessionID || ids.includes(selected.sessionID)) return
+            const sessionID = ids[Math.min(selected.index, ids.length - 1)]
+            route.navigate(sessionID ? { type: "session", sessionID } : { type: "home" })
+          })
+          .catch((error) => console.error("Failed to apply shared tabs", error))
+      },
+    })
+
     function update(mutation: (draft: TabsState) => void) {
       const scope = config.tabs.scope
-      void updateStore((draft) => mutation(scope === "cwd" ? (draft.cwd[paths.cwd] ??= empty()) : draft.global)).catch(
+      void updateStore((draft) => {
+        if (scope === "cwd") return mutation((draft.cwd[paths.cwd] ??= empty()))
+        incoming?.(draft.global)
+        const before = draft.global.tabs.map((tab) => tab.sessionID)
+        mutation(draft.global)
+        publish(
+          draft.global.tabs.map((tab) => tab.sessionID),
+          before,
+        )
+      }).catch(
         // Failed writes lose only tab layout, but silence would hide tabs resetting every launch.
         (error) => console.error("Failed to persist session tabs", error),
       )
@@ -517,13 +554,14 @@ export const { use: useSessionTabs, provider: SessionTabsProvider } = createSimp
       },
       reopen(sessionID?: string) {
         if (!enabled()) return
-        const result = reopenSessionTab(closedTabs(), state().tabs, sessionID)
+        const stack = closedTabs()
+        const result = reopenSessionTab(stack, state().tabs, sessionID)
         setClosedTabs(result.stack)
-        const tabs = result.tabs
-        if (!tabs || !result.sessionID) return
+        if (!result.sessionID) return
         cancelledTabs.delete(result.sessionID)
         update((draft) => {
-          draft.tabs = tabs
+          // The file lock may have admitted another client's changes since we picked the entry.
+          draft.tabs = reopenSessionTab(stack, draft.tabs, result.sessionID).tabs ?? draft.tabs
         })
         route.navigate({ type: "session", sessionID: result.sessionID })
       },

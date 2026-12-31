@@ -349,7 +349,7 @@ export function resolve(
       // herdr sets HERDR_ENV; Herdr.app (herdr-core) panes set HC_TERMINAL_ID instead.
       enabled:
         tabsMode === "on" || (tabsMode === "auto" && environment.HERDR_ENV !== "1" && !environment.HC_TERMINAL_ID),
-      scope: input.tabs?.scope ?? "cwd",
+      scope: input.tabs?.scope ?? "global",
       layout: input.tabs?.layout ?? "horizontal",
       indicators: input.tabs?.indicators ?? "status",
     },

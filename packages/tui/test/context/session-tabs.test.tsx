@@ -14,7 +14,7 @@ import { SessionTabsProvider, useSessionTabs } from "../../src/context/session-t
 import { SessionTerminalsProvider, useSessionTerminals } from "../../src/context/session-terminals"
 import { NEW_SESSION_TAB_TITLE } from "../../src/context/session-tabs-model"
 import { StorageProvider, useStorage } from "../../src/context/storage"
-import { createApi, createEventStream, createFetch, directory, json } from "../fixture/tui-client"
+import { createApi, createEventStream, createFetch, directory, json, type FetchHandler } from "../fixture/tui-client"
 import { TestTuiContexts } from "../fixture/tui-environment"
 import { tmpdir } from "../fixture/fixture"
 import { createTuiResolvedConfig } from "../fixture/tui-runtime"
@@ -28,6 +28,7 @@ async function renderSessionTabs(
     state?: string
     serverKey?: string
     scope?: "global" | "cwd"
+    space?: FetchHandler
     title?: string
     home?: boolean
     persisted?: string[]
@@ -61,7 +62,7 @@ async function renderSessionTabs(
       }),
     )
   }
-  const events = createEventStream()
+  const events = createEventStream(options?.space && "tabs")
   const sessions: string[] = []
   const views: string[] = []
   const viewWatermarks: number[] = []
@@ -71,6 +72,7 @@ async function renderSessionTabs(
     Object.entries(options?.sessionTimes ?? {}).map(([sessionID, time]) => [sessionID, { ...time }]),
   )
   const calls = createFetch(async (url, request) => {
+    if (url.pathname.startsWith("/api/experimental/space/")) return options?.space?.(url, request)
     if (url.pathname === "/api/experimental/session/shared/terminal") return json({ data: [{ id: "pty-1" }] })
     if (url.pathname === "/api/location") {
       const requested = url.searchParams.get("location[directory]") ?? directory
@@ -135,7 +137,7 @@ async function renderSessionTabs(
   let storage!: ReturnType<typeof useStorage>
   let config!: ReturnType<typeof useConfig>
   let configuration = {
-    tabs: { mode: options?.tabsEnabled === false ? ("off" as const) : ("on" as const), scope: options?.scope },
+    tabs: { mode: options?.tabsEnabled === false ? ("off" as const) : ("on" as const), scope: options?.scope ?? "cwd" },
     experimental: options?.experimental,
     session: { new_location: options?.newLocation ?? "launch" },
   }
@@ -444,6 +446,78 @@ test("an input left pending by a run that failed before promotion does not keep 
   }
 })
 
+test("global tabs preserve a local reorder when another client opens a tab first", async () => {
+  const space = "opencode.session-tabs.v1"
+  const writes: unknown[] = []
+  const app = await renderSessionTabs("ses_a", {
+    home: true,
+    scope: "global",
+    async space(url, request) {
+      if (url.pathname.endsWith("/subscribe")) return new Response(null, { status: 204 })
+      if (url.pathname.endsWith("/sync")) {
+        const revision = writes.length + 1
+        const value = JSON.stringify(revision === 1 ? ["ses_a", "ses_b"] : ["ses_a", "ses_b", "ses_c"])
+        return json({ pages: [{ space, revision, cursor: String(revision), entries: [{ key: "open", value }] }] })
+      }
+      writes.push(await request.json())
+      if (writes.length === 1) return json({ _tag: "InvalidRequestError", kind: "revision_conflict" }, { status: 400 })
+      return json({ spaces: [{ space, revision: 3, cursor: "3" }] })
+    },
+  })
+  try {
+    await wait(() => app.tabs.tabs().length === 2)
+    app.tabs.move("ses_b", 0)
+    await wait(() => writes.length > 0)
+    expect(writes[0]).toMatchObject({ changes: [{ ifRevision: 1 }] })
+    await wait(() => writes.length === 2)
+    await app.flush()
+    const ids = ["ses_b", "ses_a", "ses_c"]
+    expect(writes[1]).toEqual({ changes: [{ space, key: "open", value: JSON.stringify(ids), ifRevision: 2 }] })
+    expect(app.tabs.tabs().map((tab) => tab.sessionID)).toEqual(ids)
+    expect(app.route.data.type).toBe("home")
+  } finally {
+    await app.destroy()
+  }
+})
+
+test("global tabs keep another client's tab when a conflict interrupts restoring it", async () => {
+  const space = "opencode.session-tabs.v1"
+  const writes: unknown[] = []
+  const edited = Promise.withResolvers<void>()
+  let syncs = 0
+  const app = await renderSessionTabs("ses_a", {
+    home: true,
+    scope: "global",
+    async space(url, request) {
+      if (url.pathname.endsWith("/subscribe")) return new Response(null, { status: 204 })
+      if (url.pathname.endsWith("/sync")) {
+        const revision = ++syncs
+        // The second conflict cancels the restore of ses_c. Edit locally before the next one replaces it.
+        if (revision === 3) await edited.promise
+        const value = JSON.stringify(revision === 1 ? ["ses_a", "ses_b"] : ["ses_a", "ses_b", "ses_c"])
+        return json({ pages: [{ space, revision, cursor: String(revision), entries: [{ key: "open", value }] }] })
+      }
+      writes.push(await request.json())
+      if (writes.length < 3) return json({ _tag: "InvalidRequestError", kind: "revision_conflict" }, { status: 400 })
+      return json({ spaces: [{ space, revision: 4, cursor: "4" }] })
+    },
+  })
+  try {
+    await wait(() => app.tabs.tabs().length === 2)
+    app.tabs.move("ses_b", 0)
+    await wait(() => syncs === 3)
+    app.tabs.open("ses_d")
+    await app.flush()
+    edited.resolve()
+    await wait(() => writes.length === 3)
+    await app.flush()
+    const ids = ["ses_b", "ses_a", "ses_c", "ses_d"]
+    expect(writes[2]).toEqual({ changes: [{ space, key: "open", value: JSON.stringify(ids), ifRevision: 3 }] })
+    expect(app.tabs.tabs().map((tab) => tab.sessionID)).toEqual(ids)
+  } finally {
+    await app.destroy()
+  }
+})
 test("keeps each visited session open", async () => {
   const setup = await renderSessionTabs("first", { persisted: ["first"] })
 
@@ -479,6 +553,27 @@ test("lists closed tabs newest first and reopens a selected entry", async () => 
     expect(setup.tabs.recentlyClosed()).toEqual([])
   } finally {
     await setup.destroy()
+  }
+})
+
+test("reopening a tab keeps changes another terminal saved before the file lock", async () => {
+  const app = await renderSessionTabs("ses_a", { scope: "global" })
+  try {
+    await app.flush()
+    app.tabs.open("ses_b")
+    await app.flush()
+    app.tabs.close("ses_b")
+    await app.flush()
+    const file = Bun.file(path.join(app.state, "test", "tui", "tabs.json"))
+    const stored = await file.json()
+    stored.global.tabs.push({ sessionID: "ses_c" })
+    await Bun.write(file, JSON.stringify(stored))
+    app.tabs.reopen()
+    await app.flush()
+    expect(app.tabs.tabs().map((tab) => tab.sessionID)).toContain("ses_c")
+    expect(app.tabs.current()).toBe("ses_b")
+  } finally {
+    await app.destroy()
   }
 })
 

@@ -12,7 +12,7 @@ export function json(data: unknown, init?: ResponseInit) {
   })
 }
 
-export function createEventStream() {
+export function createEventStream(stream?: string) {
   const encoder = new TextEncoder()
   const v2 = new Set<ReadableStreamDefaultController<Uint8Array>>()
   const pending: Uint8Array[] = []
@@ -55,7 +55,7 @@ export function createEventStream() {
       send(v2, pending, event)
     },
     v2() {
-      return response(v2, pending, { id: "evt_connected", type: "server.connected", data: {} })
+      return response(v2, pending, { id: "evt_connected", type: "server.connected", data: { stream } })
     },
     disconnect() {
       for (const controller of v2) controller.close()

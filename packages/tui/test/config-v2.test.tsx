@@ -67,7 +67,7 @@ test("resolves nested config and keybind defaults", () => {
   expect(config.tabs).toEqual({
     mode: "auto",
     enabled: true,
-    scope: "cwd",
+    scope: "global",
     layout: "horizontal",
     indicators: "status",
   })
@@ -107,7 +107,7 @@ test("shows resolved tab defaults in settings", () => {
     default: "auto",
     values: ["off", "on", "auto"],
   })
-  expect(settings.find((setting) => setting.path.join(".") === "tabs.scope")?.default).toBe("cwd")
+  expect(settings.find((setting) => setting.path.join(".") === "tabs.scope")?.default).toBe("global")
   expect(settings.find((setting) => setting.path.join(".") === "tabs.layout")?.default).toBe("horizontal")
   expect(settings.find((setting) => setting.path.join(".") === "tabs.indicators")).toMatchObject({
     default: "status",

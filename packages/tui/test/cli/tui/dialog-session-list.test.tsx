@@ -85,7 +85,7 @@ test("scopes sessions to the active session location", async () => {
         <TuiAppProvider value={{ name: "test", version: "test", channel: "test" }}>
           <StorageProvider>
             <ArgsProvider>
-              <ConfigProvider config={createTuiResolvedConfig()}>
+              <ConfigProvider config={createTuiResolvedConfig({ tabs: { scope: "cwd" } })}>
                 <Keymap.Provider>
                   <ToastProvider>
                     <RouteProvider>
