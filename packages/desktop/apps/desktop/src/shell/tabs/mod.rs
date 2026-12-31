@@ -2,7 +2,8 @@
 //! Desktop keeps them (`shell/tabs/schema.ts`): each tab carries its server, so a window mixes
 //! sessions of the app's own server, servers added by address and plugins' servers. The list,
 //! the saved titles and the closed tabs live in the window's own rows (`windows::store`,
-//! `opencode.window.<id>.dat`'s `tabs`, `tabs.info` and `tabs.closed`), never on a server.
+//! `opencode.window.<id>.dat`'s `tabs`, `tabs.info` and `tabs.closed`). Each server also shares
+//! the order of its open sessions across clients.
 //!
 //! A fresh profile's first window reads Desktop's list after its first frame (read-only, in
 //! process) so the two show the same tabs; without Desktop it starts with none.
@@ -20,6 +21,7 @@ pub mod recently_closed;
 pub mod sections;
 pub mod snooze;
 pub mod strip_motion;
+pub(crate) mod sync;
 pub(crate) mod undo_history;
 
 use std::borrow::Cow;

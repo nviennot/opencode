@@ -48,6 +48,11 @@ impl App {
 
     pub(crate) fn react_live(&mut self, e: &StreamEvent, tx: &mut Tx) -> bool {
         let ty = e.ty.as_ref();
+        let tabs_changed = if ty == "server.connected" || ty.starts_with("experimental.space.") {
+            let before = rune::Tracked::version(&self.tabs);
+            crate::tabs::sync::event(self, ty, &e.data, tx);
+            before != rune::Tracked::version(&self.tabs)
+        } else { false };
         let id = e.session_id.as_ref();
         // Promote a pending start as soon as the server emits any event for its session ID
         // (or roll it back quietly if the server deleted it).
@@ -136,7 +141,7 @@ impl App {
         }
         let reacted = self.react_with(e, Some(tx));
         // An inbox event can admit the next waiting Requeue; this commit still owns the `Tx`.
-        reacted | promoted | crate::queue::flush_descents(self, tx)
+        reacted | promoted | tabs_changed | crate::queue::flush_descents(self, tx)
     }
 
     pub(super) fn showing_here(&self, sid: &str) -> bool {

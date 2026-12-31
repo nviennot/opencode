@@ -422,13 +422,10 @@ impl App {
         }
     }
 
-    /// Opens a session as a tab behind the page that shows (Desktop's `open` with `background`,
-    /// `home/sessions/controller.tsx:567-586`): the page stays, its messages aren't read yet and
-    /// its project isn't touched.
     /// Requests missing session metadata (`Request::Lookup` for `id` itself so a 404 yields
     /// `Incoming::LookupMissing` without an error toast, or `Request::Info` for an unloaded
     /// ancestor) so newly opened nested sessions resolve their title and root tab.
-    fn fetch_missing_lineage(&self, id: &str) {
+    pub(crate) fn fetch_missing_lineage(&self, id: &str) {
         if id.is_empty() || self.queue.starts.has(id) {
             return;
         }
@@ -444,6 +441,15 @@ impl App {
         }
     }
 
+    pub(crate) fn background_tab(&self, id: String) -> Tab {
+        let (title, directory) = self.session_untracked(&id)
+            .map(|s| (s.title.clone(), s.directory.clone())).unwrap_or_default();
+        Tab::session(id, title, directory)
+    }
+
+    /// Opens a session as a tab behind the page that shows (Desktop's `open` with `background`,
+    /// `home/sessions/controller.tsx:567-586`): the page stays, its messages aren't read yet and
+    /// its project isn't touched.
     pub fn open_in_background(&mut self, id: &str) {
         if self.session_list_surface() {
             self.fetch_missing_lineage(id);
@@ -454,8 +460,8 @@ impl App {
         if self.tabs.iter().any(|t| t.is(here, &root) && !t.is_draft()) {
             return;
         }
-        let (title, directory) = self.session(&root).map(|s| (s.title.clone(), s.directory.clone())).unwrap_or_default();
-        self.tabs.push(Tab::session(root, title, directory));
+        let tab = self.background_tab(root);
+        self.tabs.push(tab);
         self.save_tabs();
         self.fetch_missing_lineage(id);
     }

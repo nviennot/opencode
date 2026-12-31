@@ -251,6 +251,7 @@ fn message(s: &mut App, m: Incoming, tx: &mut Tx) -> bool {
         Incoming::ActiveFailed(e) => reconnect::active_failed(s, &e, tx),
         Incoming::StreamDown(e) => {
             let active_server = crate::servers::runtime::active(s).clone();
+            crate::tabs::sync::disconnect(s, &active_server);
             #[cfg(not(target_arch = "wasm32"))]
             crate::surfaces::browser::rpc::on_sse_disconnected(s, &active_server);
             crate::plugin_host::bridge::servers::on_stream_down(s, &active_server, tx);
