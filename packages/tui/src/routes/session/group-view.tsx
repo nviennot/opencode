@@ -196,6 +196,7 @@ function GroupContent(props: GroupProps) {
 
 /** Low verbosity: one summary for a run of tools, thoughts and instruction loads. */
 function ActivityGroup(props: GroupProps) {
+  const ctx = use()
   const theme = useTheme()
   const disclosure = useDisclosure(props)
   const [hover, setHover] = createSignal(false)
@@ -203,6 +204,21 @@ function ActivityGroup(props: GroupProps) {
   const summary = createMemo(() =>
     summarizeActivity(props.node, props.message, props.pending, props.completed, props.running),
   )
+  const headings = createMemo(() => {
+    if (disclosure.expanded() || ctx.config.session?.thinking === "hide") return []
+    return entries().flatMap((entry) => {
+      if (entry.type !== "part" || !entry.ref.partID.startsWith("reasoning:")) return []
+      const message = props.message(entry.ref.messageID)
+      if (message?.type !== "assistant") return []
+      const part = resolvePart(message, entry.ref.partID)
+      if (part?.type !== "reasoning") return []
+      const text = reasoningContent(part)
+      const title = reasoningSummary(text).title
+      if (title) return [title]
+      if (!props.completed && part.time?.completed === undefined && message.time.completed === undefined) return []
+      return text && text.length <= 160 && !/[\r\n]/.test(text) ? [text] : []
+    })
+  })
   const richMedia = useRichMedia()
   // A collapsed summary shows its tools' media; once expanded, each tool shows its own.
   const tools = createMemo(() =>
@@ -214,6 +230,18 @@ function ActivityGroup(props: GroupProps) {
   return (
     <GroupAnchor groupID={disclosure.id()} active={summary().label !== ""}>
       <Show when={summary().label}>
+        <Show when={headings().length}>
+          <box
+            border={["left"]}
+            customBorderChars={SplitBorder.customBorderChars}
+            borderColor={theme.text.muted}
+            paddingLeft={1}
+          >
+            <text fg={theme.text.muted} wrapMode="none">
+              {headings().join("\n")}
+            </text>
+          </box>
+        </Show>
         <InlineToolRow
           icon={disclosure.expanded() ? "−" : "+"}
           color={hover() ? theme.text.base : theme.text.muted}

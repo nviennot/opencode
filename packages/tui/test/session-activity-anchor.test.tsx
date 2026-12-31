@@ -160,6 +160,33 @@ async function toggle(setup: Setup, label: string) {
   return { row, frames: [...new Set(recorder.recordedFrames.map((frame) => rowOf(frame.frame, label)))] }
 }
 
+test("compact activity keeps short thought summaries above one expandable command count", async () => {
+  const step = running[1]
+  if (step.type !== "assistant") throw new Error("Expected an assistant step")
+  const history: SessionMessageInfo[] = [
+    running[0],
+    {
+      ...step,
+      time: { created: 101, completed: 104 },
+      content: [
+        { type: "reasoning", text: "**Checking inputs**", time: { created: 101, completed: 102 } },
+        ...step.content,
+        { type: "reasoning", text: "**Checking results**\n\nLonger note", time: { created: 102, completed: 103 } },
+        { type: "text", text: "Finished checking" },
+      ],
+    },
+  ]
+  await withSession(async (setup) => {
+    const frame = setup.captureCharFrame()
+    expect(rowOf(frame, "Checking inputs")).toBeGreaterThan(0)
+    expect(rowOf(frame, "Checking results")).toBe(rowOf(frame, "Checking inputs") + 1)
+    expect(rowOf(frame, "1 command")).toBeGreaterThan(rowOf(frame, "Checking results"))
+    expect(frame).not.toContain("Longer note")
+    await toggle(setup, "1 command")
+    expect(setup.captureCharFrame()).toContain("echo running step 0")
+  }, history)
+})
+
 test.each([3])(
   "low activity details open below a summary that keeps its row, %i wheel steps from the bottom",
   async (steps) => {

@@ -6,7 +6,7 @@ use opencode_api::generated::{
     SessionMessageAssistant, SessionMessageAssistantContentItem, SessionMessageAssistantReasoning,
     SessionMessageAssistantTool, SessionMessageAssistantToolState, SessionMessageCompaction,
 };
-use opencode_local::cli_config::{Grouping, Info, Verbosity};
+use opencode_local::cli_config::{Grouping, Info, Verbosity, Visibility};
 use opencode_tui_ui::motion::Spinner;
 use opencode_tui_ui::tool_info::{ToolKind, canonical_tool_name, tool_metadata};
 use opentui::widget::Markdown;
@@ -129,7 +129,7 @@ fn first_ref(nodes: &[Node]) -> Option<(MessageKey, Option<Part>)> {
     })
 }
 
-pub const DEFAULT_VERBOSITY: Verbosity = Verbosity::Low;
+pub const DEFAULT_VERBOSITY: Verbosity = Verbosity::Medium;
 
 /// Whether `info` makes the transcript Quiet (Low verbosity).
 pub fn quiet(info: &Info) -> bool {
@@ -137,6 +137,7 @@ pub fn quiet(info: &Info) -> bool {
 }
 
 pub struct Settings {
+    summaries: Cell<bool>,
     pub grouping: Cell<bool>,
     /// The verbosity the reader chose.
     pub verbosity: Cell<Verbosity>,
@@ -152,6 +153,7 @@ pub struct Settings {
 impl Settings {
     pub fn new(info: &Info) -> Rc<Self> {
         let settings = Rc::new(Self {
+            summaries: Cell::new(true),
             grouping: Cell::new(true),
             verbosity: Cell::new(DEFAULT_VERBOSITY),
             expanded: RefCell::default(),
@@ -165,13 +167,14 @@ impl Settings {
     pub fn read(&self, info: &Info) -> bool {
         let session = info.session.as_ref();
         let grouping = session.and_then(|session| session.grouping) != Some(Grouping::None);
+        let summaries = session.and_then(|session| session.thinking) != Some(Visibility::Hide);
         let verbosity = session.and_then(|session| session.verbosity).unwrap_or(DEFAULT_VERBOSITY);
         let grouping = self.grouping.replace(grouping) != grouping;
         let verbosity = self.verbosity.replace(verbosity) != verbosity;
         if verbosity {
             self.revealed.set(false);
         }
-        grouping || verbosity
+        self.summaries.replace(summaries) != summaries || grouping || verbosity
     }
 
     /// Quiet: Low shows the prose and hides the work between it ([`super::quiet`]), or with it revealed shows it open.
@@ -652,6 +655,7 @@ struct Inner {
     settings: Rc<Settings>,
     events: Events,
     root: View,
+    headings: Text,
     header: View,
     body: View,
     /// The root group's permission-blocked rows, below it even when it is closed (`PendingEntries`).
@@ -717,16 +721,18 @@ enum Child {
 
 impl GroupView {
     pub fn new(cx: &Context<'_>, level: usize) -> Self {
+        let headings = Text::new(cx.app, "").wrap(WrapMode::None).visible(false);
         let header = View::new(cx.app).padding_edge(Edge::Left, INDENT);
         let body = View::new(cx.app).column().shrink(0.0);
         let outside = View::new(cx.app).column().shrink(0.0);
-        let root = View::new(cx.app).column().shrink(0.0).child(&header).child(&body).child(&outside);
+        let root = View::new(cx.app).column().shrink(0.0).child(&headings).child(&header).child(&body).child(&outside);
         let inner = Rc::new(Inner {
             app: cx.app.clone(),
             theme: cx.tui.live_theme(),
             settings: cx.groups.clone(),
             events: cx.events.clone(),
             root,
+            headings,
             header,
             body,
             outside,
@@ -781,6 +787,7 @@ impl GroupView {
 
     pub fn restyle(&self, cx: &Context<'_>) {
         let inner = &self.0;
+        inner.headings.fg(cx.theme.text.muted);
         inner.paint_color();
         let (children, outside) = (inner.children.borrow(), inner.outside_children.borrow());
         for (_, child) in children.iter().chain(outside.iter()) {
@@ -807,6 +814,9 @@ impl GroupView {
             *inner.id.borrow_mut() = id.map(|id| (id, id.name(&cx.lookup)));
         }
         let grouped = inner.settings.grouped(group.kind, cx.hide_thinking);
+        if group.kind != Kind::Activity {
+            inner.headings.visible(false);
+        }
         let (header, mode) = match group.kind {
             Kind::Reasoning => self.reasoning(cx, group, completed, expanded, grouped),
             Kind::Exploration => self.exploration(cx, group, completed, expanded, grouped, pending),
@@ -954,6 +964,35 @@ impl GroupView {
         let (label, active) = activity_summary(&items, instruction_files(cx, &entries), completed, |id| {
             cx.state.status(id) == opencode_store::SessionStatus::Running
         });
+        let mut headings = String::new();
+        if !expanded && self.0.settings.summaries.get() {
+            for item in &items {
+                let Activity::Thought(_, part) = item else { continue };
+                let text = reasoning::content(part);
+                let title = match reasoning::summary(&text) {
+                    Some(title) => title,
+                    None if !item.active(completed, |_| false)
+                        && !text.contains(['\r', '\n'])
+                        && text.encode_utf16().count() <= 160 =>
+                    {
+                        text
+                    }
+                    None => continue,
+                };
+                if title.is_empty() {
+                    continue;
+                }
+                if !headings.is_empty() {
+                    headings.push('\n');
+                }
+                headings.push_str("│ ");
+                headings.push_str(&title);
+            }
+        }
+        self.0.headings.visible(!headings.is_empty()).fg(cx.theme.text.muted);
+        if self.0.headings.text() != headings {
+            self.0.headings.set_text(headings);
+        }
         if label.is_empty() {
             return (None, None);
         }
@@ -1530,7 +1569,9 @@ mod tests {
             )
             .unwrap();
             assert_eq!(decoded.to_value()["experimental"]["quiet-transcript"], json!(flag));
-            assert!(quiet(&decoded) && Settings::new(&decoded).quiet());
+            let settings = Settings::new(&decoded);
+            assert!(!quiet(&decoded) && !settings.quiet());
+            assert_eq!(settings.folds(), Verbosity::Low);
         }
         // At High the reads stay folded as classic Medium's do, and compactions still open by default.
         let settings = Settings::new(&info("high"));

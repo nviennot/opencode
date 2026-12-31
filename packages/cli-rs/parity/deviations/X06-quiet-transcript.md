@@ -65,7 +65,8 @@ written unchanged, and either value has no effect. Each verbosity level moves on
   toggling `"auto"` ↔ `"braille"` live (from Settings or `cli.json` reload) clears or restarts placeholder sprites
   immediately. TypeScript has no such key and preserves/ignores it like `session.footer_cost`;
   `settings_table_matches_the_typescript_table` skips the row.
-- **Medium folds as TypeScript's Low, and High as its Medium.** Compactions still open by default at High.
+- **Medium is the default** and folds as TypeScript's Low, showing short thought summaries above the activity count.
+  High folds as TypeScript's Medium. Compactions still open by default at High.
 - **`session.details`** (`<leader>d`, the palette's `Toggle details`) is always bound and works at every level. In
   Quiet it shows the hidden work: each run is one open activity group, with its reads and instructions open and its
   thoughts folded unless thinking shows. It also shows each reply's footer in full, `Build · Model · 12s`, with
