@@ -45,6 +45,7 @@ export function createClientConnection(initialApi: OpenCodeClient, options: Clie
   const reconnectDelay = options.reconnectDelay ?? defaultReconnectDelay
   const [connection, setConnection] = createStore<{
     status: ClientConnectionStatus
+    stream?: string
     attempt: number
     error?: string
   }>({ status: "connecting", attempt: 0 })
@@ -114,7 +115,7 @@ export function createClientConnection(initialApi: OpenCodeClient, options: Clie
       touch()
       options.log?.info?.("event stream connected")
       publish(first.value)
-      setConnection({ status: "connected", attempt: 0, error: undefined })
+      setConnection({ status: "connected", attempt: 0, error: undefined, stream: first.value.data.stream })
 
       while (!signal.aborted) {
         const event = await iterator.next()
@@ -251,6 +252,7 @@ export function createClientConnection(initialApi: OpenCodeClient, options: Clie
 
   return {
     status: () => connection.status,
+    stream: () => (connection.status === "connected" ? connection.stream : undefined),
     attempt: () => connection.attempt,
     error: () => connection.error,
     internal: {
