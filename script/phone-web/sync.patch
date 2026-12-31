@@ -1,0 +1,87 @@
+--- a/packages/app/src/shell/tabs/tabs.tsx
++++ b/packages/app/src/shell/tabs/tabs.tsx
+@@ -491,6 +491,30 @@
+     let removedSessionSuccessor: ((input: SessionTabsRemovedDetail) => boolean) | undefined
+
+     const actions = {
++      syncSessions(server: ServerConnection.Key, ids: string[]) {
++        const shared = (tab: Tab): tab is SessionTab =>
++          tab.type === "session" && tab.server === server && !actions.pendingSession(server, tab.sessionId)
++        const sessions = store.filter(shared)
++        const existing = new Map(sessions.map((tab) => [tab.sessionId, tab]))
++        const wanted = new Set(ids)
++        const removed = sessions.filter((tab) => !wanted.has(tab.sessionId))
++        const ordered = ids
++          .filter((id) => !actions.pendingSession(server, id))
++          .map((sessionId) => existing.get(sessionId) ?? { type: "session" as const, server, sessionId })
++        // Fill only this server's slots, keeping drafts and other connections in place.
++        let index = 0
++        const next = store.flatMap<Tab>((tab) => shared(tab) ? (ordered[index++] ?? []) : tab)
++        next.push(...ordered.slice(index))
++        const route = currentRoute()
++        const shown = !previewRoute() && removed.find((tab) => tabMatchesRoute(tab, route))
++        setStore(() => next)
++        removed.forEach(disposeTab)
++        if (!shown) return
++        const target = ordered[Math.min(sessions.indexOf(shown), ordered.length - 1)]
++        if (target) return navigateTab(target)
++        setRecentKey(undefined)
++        navigate("/")
++      },
+       restoreReady() {
+         if (!ready() || !recentReady() || !servers.hydrated()) return false
+
+--- a/packages/app/src/runtime/server/runtime.tsx
++++ b/packages/app/src/runtime/server/runtime.tsx
+@@ -26,7 +26,7 @@
+ import { selectServerHostname } from "@/runtime/server/health-machine"
+ import { createServerSdkContext } from "./client"
+ import { createServerSyncContext } from "./sync"
+-import { createData, createSessionRetention } from "@opencode/client/solid"
++import { createData, createSessionRetention, createSessionTabSync } from "@opencode/client/solid"
+ import type { ServerScope } from "@/runtime/server/scope"
+ import { createPermissionAutoApprover } from "@/session/requests/auto-approve"
+ import { createSessionMessageHandoffs } from "@/session/handoff"
+@@ -211,6 +211,32 @@
+   const currentRoute = useCurrentRoute()
+   const connKey = ServerConnection.key(conn)
+   const sdk = createServerSdkContext(conn, scope)
++
++  const read = () => tabs.store.flatMap((tab) =>
++    tab.type === "session" && tab.server === connKey && !tabs.pendingSession(connKey, tab.sessionId)
++      ? [tab.sessionId]
++      : [],
++  )
++  let previous: string[] | undefined
++  const publish = createSessionTabSync({
++    api: () => sdk.api,
++    stream: () => (tabs.ready() && servers.hydrated() ? sdk.connection.stream() : undefined),
++    listen: sdk.event.listen,
++    read,
++    apply(ids) {
++      batch(() => {
++        tabs.syncSessions(connKey, ids)
++        // A pending first prompt may still own one of the incoming session IDs.
++        previous = read()
++      })
++    },
++  })
++  createEffect(() => {
++    if (!tabs.ready() || !servers.hydrated()) return
++    const ids = read()
++    if (previous) publish(ids, previous)
++    previous = ids
++  })
+
+   const source = createData({
+     api: () => sdk.api,
+--- a/packages/app/src/runtime/server/client.tsx
++++ b/packages/app/src/runtime/server/client.tsx
+@@ -73,6 +73,7 @@
+   toolFiles: ToolFileCache
+   connection: {
+     status: Accessor<ServerConnectionStatus>
++    stream: Accessor<string | undefined>
+     attempt: Accessor<number>
+     error: Accessor<string | undefined>
+   }

@@ -14,6 +14,10 @@ git apply --directory="$source_dir" script/phone-web/timeline.patch
 git apply --directory="$source_dir" script/phone-web/compact.patch
 git apply --directory="$source_dir" script/phone-web/tabs.patch
 git apply --directory="$source_dir" script/phone-web/session-stack.patch
+git apply --directory="$source_dir" script/phone-web/sync.patch
+# Keep the phone and TUI on the same space subscription and write ordering.
+cp packages/client/src/solid/{connection,tabs}.ts "$source_dir/packages/client/src/solid/"
+echo 'export * from "./tabs"' >> "$source_dir/packages/client/src/solid/index.ts"
 
 (
   cd "$source_dir"
