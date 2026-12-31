@@ -13152,6 +13152,8 @@ pub struct SpaceChange {
     pub key: SpaceKey,
     #[serde(default)]
     pub value: Option<SpaceValue>,
+    #[serde(rename = "ifRevision", default, skip_serializing_if = "Option::is_none")]
+    pub if_revision: Option<SpaceRevision>,
 }
 
 /// Input of `Client::experimental_space_write`.

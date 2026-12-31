@@ -2963,7 +2963,12 @@ export type ExperimentalPushSettingsSetOperation<E = never> = (
 ) => Effect.Effect<ExperimentalPushSettingsSetOutput, E>
 
 export type ExperimentalSpaceWriteInput = {
-  readonly changes: ReadonlyArray<{ readonly space: string; readonly key: string; readonly value: string | null }>
+  readonly changes: ReadonlyArray<{
+    readonly space: string
+    readonly key: string
+    readonly value: string | null
+    readonly ifRevision?: number | undefined
+  }>
 }
 export type ExperimentalSpaceWriteOutput = {
   readonly spaces: ReadonlyArray<{ readonly space: string; readonly revision: number; readonly cursor: string }>

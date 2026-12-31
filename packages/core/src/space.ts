@@ -51,12 +51,16 @@ export const remove = (db: Db | Transaction, space: Space.Name, key: Space.Key) 
 /**
  * Applies the changes in order in one transaction, as if written one after another: each that changes a row takes its
  * space's next revision, so a key changed twice gets both and keeps the last. Returns those changes, and each space's
- * head after them, in the order the spaces first appear.
+ * head after them, in the order the spaces first appear. Returns undefined without writing on a stale revision.
  */
 export const write = (db: Db, changes: ReadonlyArray<Space.Change>) =>
   db
     .transaction((tx) =>
       Effect.gen(function* () {
+        // All conditions refer to the same pre-write snapshot, including repeated keys.
+        for (const change of changes) {
+          if (change.ifRevision !== undefined && change.ifRevision !== (yield* head(tx, change.space))) return
+        }
         const written = yield* Effect.forEach(changes, (change) =>
           change.value === null
             ? remove(tx, change.space, change.key).pipe(

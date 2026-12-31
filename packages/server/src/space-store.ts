@@ -3,6 +3,7 @@ export * as SpaceStore from "./space-store"
 import { SpaceRows } from "@opencode/core/space"
 import { Database } from "@opencode/core/database/database"
 import { KeyedMutex } from "@opencode/core/effect/keyed-mutex"
+import { InvalidRequestError } from "@opencode/protocol/errors"
 import { Space } from "@opencode/schema/space"
 import { Event } from "@opencode/schema/event"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
@@ -27,7 +28,8 @@ export interface Interface {
   readonly write: (
     changes: ReadonlyArray<Space.Change>,
   ) => Effect.Effect<
-    ReadonlyArray<{ readonly space: Space.Name; readonly revision: Space.Revision; readonly cursor: string }>
+    ReadonlyArray<{ readonly space: Space.Name; readonly revision: Space.Revision; readonly cursor: string }>,
+    InvalidRequestError
   >
   /** This database's epoch, created once and kept, so revisions from another server or database are never used. */
   readonly epoch: string
@@ -189,6 +191,12 @@ const layer = Layer.effect(
           Effect.uninterruptible(
             Effect.gen(function* () {
               const result = yield* SpaceRows.write(db, changes)
+              if (!result)
+                return yield* new InvalidRequestError({
+                  message: "Space revision changed",
+                  kind: "revision_conflict",
+                  field: "ifRevision",
+                })
               const tombstones = Map.groupBy(
                 result.written.filter((row) => row.value === null),
                 (row) => row.space,

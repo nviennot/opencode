@@ -4373,6 +4373,7 @@ declare module "opencode:plugin" {
     space: SpaceName
     key: SpaceKey
     value: SpaceValue | null
+    ifRevision?: SpaceRevision
   }
 
   /** Covers this write and every change of the space before it. */

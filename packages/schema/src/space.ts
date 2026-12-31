@@ -25,21 +25,24 @@ export const MaxValueBytes = 1024 * 1024
 export interface Entry extends Schema.Schema.Type<typeof Entry> {}
 export const Entry = Schema.Struct({ key: Key, value: Value }).annotate({ identifier: "Space.Entry" })
 
+/** Server-issued, per space: every write in a space gets the next revision, and revisions are never reused. */
+export const Revision = NonNegativeInt.annotate({ identifier: "Space.Revision" })
+export type Revision = typeof Revision.Type
+
 /** One change of a write: a value sets the space's key, `null` deletes it. */
 export interface Change extends Schema.Schema.Type<typeof Change> {}
-export const Change = Schema.Struct({ space: Name, key: Key, value: Schema.NullOr(Value) }).annotate({
-  identifier: "Space.Change",
-})
+export const Change = Schema.Struct({
+  space: Name,
+  key: Key,
+  value: Schema.NullOr(Value),
+  ifRevision: optional(Revision),
+}).annotate({ identifier: "Space.Change" })
 
 /** Changes one write commits at most, across all its spaces. */
 export const MaxChanges = 1024
 
 /** Spaces one sync, subscribe or unsubscribe names at most. */
 export const MaxSpaces = 100
-
-/** Server-issued, per space: every write in a space gets the next revision, and revisions are never reused. */
-export const Revision = NonNegativeInt.annotate({ identifier: "Space.Revision" })
-export type Revision = typeof Revision.Type
 
 /** Identifies the database that issued a space's revisions; a revision is only usable with the same epoch. */
 export const Epoch = Schema.String.annotate({ identifier: "Space.Epoch" })

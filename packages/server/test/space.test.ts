@@ -85,6 +85,15 @@ it.live("syncs a space through the API and follows it on the event stream, acros
               { space: "other", key: "draft/1", value: "elsewhere" },
             ],
           })
+          // A stale layout cannot overwrite another client's edit, even in a multi-space batch.
+          await expect(
+            writer.experimental.space.write({
+              changes: [
+                { space: "other", key: "draft/1", value: null },
+                { space: "app", key: "draft/1", value: "stale", ifRevision: 0 },
+              ],
+            }),
+          ).rejects.toMatchObject({ _tag: "InvalidRequestError", kind: "revision_conflict" })
           const reader = await subscribe(handler, "types=session.created")
           const readerStream = ((await reader.next()).data as { stream: string }).stream
           expect(readerStream).not.toBe(stream)
@@ -116,7 +125,9 @@ it.live("syncs a space through the API and follows it on the event stream, acros
             },
           ])
           // Between the sync and the subscription.
-          await writer.experimental.space.write({ changes: [{ space: "app", key: "draft/2", value: "2" }] })
+          await writer.experimental.space.write({
+            changes: [{ space: "app", key: "draft/2", value: "2", ifRevision: page.revision }],
+          })
           await writer.experimental.space.subscribe({
             stream: readerStream,
             spaces: [{ space: "app", cursor: page?.cursor ?? "" }],

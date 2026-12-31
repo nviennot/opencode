@@ -5731,7 +5731,12 @@ export type ExperimentalPushSettingsSetInput = { readonly paused: boolean; reado
 export type ExperimentalPushSettingsSetOutput = { data: PushSettings }["data"]
 
 export type ExperimentalSpaceWriteInput = {
-  readonly changes: ReadonlyArray<{ readonly space: string; readonly key: string; readonly value: string | null }>
+  readonly changes: ReadonlyArray<{
+    readonly space: string
+    readonly key: string
+    readonly value: string | null
+    readonly ifRevision?: number
+  }>
 }
 
 export type ExperimentalSpaceWriteOutput = {
