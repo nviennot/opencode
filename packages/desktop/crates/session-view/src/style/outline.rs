@@ -253,6 +253,12 @@ pub(super) fn thought_markdown_style(
         .heading_font(4, heading)
 }
 
+pub(crate) fn reply_markdown_style(p: &Pal, width: f32) -> rune_kit::MarkdownStyle {
+    markdown_style(p, p.text, width)
+        .heading_color(p.reply_heading)
+        .strong_color(p.reply_strong)
+}
+
 #[inline(never)]
 pub(super) fn finish_reasoning_body(section: El, top_offset: f32, closing: bool) -> El {
     let fade_in =

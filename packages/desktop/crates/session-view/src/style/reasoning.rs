@@ -3,7 +3,7 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
-use rune::{El, TextStyle, col, row, text};
+use rune::{El, TextStyle, col, el, row, text};
 
 use super::{
     CodeWrap, MarkdownHints, NESTED_GAP, SplitMarkdownOpts, UI, allow_windowed_markdown, content_w,
@@ -63,12 +63,16 @@ pub(crate) struct ThoughtStreamMeta {
 /// A short, finished thought needs no disclosure. Keep its duration available on hover.
 pub(crate) fn thought_summary<S: TimelineHost>(p: &Pal, body: &str, secs: Option<i64>) -> El {
     let font = summary_font();
+    let ink = if p.forced { p.text } else { p.muted };
+    let body = body.trim();
     let summary = super::markdown_styled::<S>(
         p,
-        body.trim(),
+        body,
         0.0,
         false,
-        outline::thought_markdown_style(p, font, font),
+        outline::thought_markdown_style(p, font, font)
+            .text(ink)
+            .heading_color(ink),
         &[],
         Vec::new(),
         None,
@@ -76,7 +80,23 @@ pub(crate) fn thought_summary<S: TimelineHost>(p: &Pal, body: &str, secs: Option
         None,
         None,
     );
-    let row = col().w_full().child(summary);
+    // Bridge the gap between independently laid-out summaries, including wrapped lines.
+    let rail = el()
+        .key("rail")
+        .w(2.0)
+        .self_stretch()
+        .mb(-THOUGHT_RUN_GAP)
+        .fill(if p.forced { ink } else { ink.alpha(0.55) });
+    // Keep the rail next to the Markdown when the UI and the thought read in opposite directions.
+    let row = match rune_kit::markdown::prose_dir(body.trim_matches(['*', '_'])) {
+        Some(dir) => row().dir(dir),
+        None => row(),
+    };
+    let row = row
+        .w_full()
+        .gap(10.0)
+        .child(rail)
+        .child(col().grow(1.0).shrink().min_w(0.0).child(summary));
     let Some(secs) = secs else { return row };
     let thought = opencode_i18n::t!("ui.message.thought");
     let duration = crate::turns::elapsed(secs * 1000);

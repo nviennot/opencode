@@ -183,7 +183,7 @@ fn render_car(
                 .key("verb")
                 .pr(6.0)
                 .font(UI)
-                .color(p.muted),
+                .color(p.activity_verb),
         );
     }
     let pill_total = slice.chips + usize::from(slice.extra_chips > 0);

@@ -289,7 +289,7 @@ mod reply_ops {
     };
     use crate::TimelineHost;
     use crate::palette::Pal;
-    use crate::style::{CodeWrap, SplitMarkdownOpts, markdown_style, markdown_styled, markdown_styled_wrap_split};
+    use crate::style::{CodeWrap, SplitMarkdownOpts, markdown_styled, markdown_styled_wrap_split, reply_markdown_style};
 
     pub(super) trait GenuiReplyOps: 'static {
         fn width_for(&self, session: &str) -> f32;
@@ -307,7 +307,7 @@ mod reply_ops {
         fn streaming_motion(&self) -> bool { crate::style::streaming_motion(self) }
         fn md_segment(&self, p: &Pal, a: &MdSegArgs<'_>, links: Option<CodeLinks>) -> El {
             markdown_styled_wrap_split::<S>(
-                p, a.body, a.fade, a.live, a.animate, markdown_style(p, p.text, a.width), a.marks,
+                p, a.body, a.fade, a.live, a.animate, reply_markdown_style(p, a.width), a.marks,
                 crate::copied::shared(self), || None, || Some(crate::images::md_media(self, a.session)),
                 a.chips, None, links, CodeWrap::of(self, a.seg_scope), None, None,
                 SplitMarkdownOpts {
@@ -326,7 +326,7 @@ mod reply_ops {
         }
         fn ui_fallback(&self, p: &Pal, a: &UiFallbackArgs<'_>, links: Option<CodeLinks>) -> El {
             markdown_styled::<S>(
-                p, a.body, a.fade, false, markdown_style(p, p.text, a.width), &[],
+                p, a.body, a.fade, false, reply_markdown_style(p, a.width), &[],
                 crate::copied::current(self), None, a.chips, None, links,
             )
         }

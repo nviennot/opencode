@@ -25,6 +25,7 @@ mod outline;
 mod reasoning;
 mod wrap;
 
+pub(crate) use self::outline::reply_markdown_style;
 pub(crate) use self::reasoning::{
     THOUGHT, THOUGHT_RUN_GAP, TRIGGER_INSET, ThoughtStreamMeta, reasoning_in_row, summary_font,
     thought_font, thought_height_hint, thought_summary,

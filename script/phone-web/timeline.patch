@@ -125,7 +125,7 @@
 +}
 --- a/packages/app/src/index.css
 +++ b/packages/app/src/index.css
-@@ -2,7 +2,25 @@
+@@ -2,7 +2,66 @@
  @import "@opencode/session-ui/styles";
  @import "@opencode/ui/styles/tokens";
  @import "tw-animate-css";
@@ -135,6 +135,47 @@
 +    [data-slot="session-turn-assistant-content"] > [data-component="reasoning-part"]
 +  ) {
 +    padding-block-start: 1px;
++  }
++
++  [data-component="reasoning-part"] > [data-component="markdown"],
++  [data-component="reasoning-part"] > [data-slot="reasoning-part-run"] [data-component="markdown"] {
++    position: relative;
++    padding-inline-start: 12px;
++
++    /* Extend through the 1px gap between consecutive summary rows. */
++    &::before {
++      content: "";
++      position: absolute;
++      inset-block: 0 -1px;
++      inset-inline-start: 0;
++      width: 2px;
++      background: currentColor;
++      opacity: 0.55;
++    }
++  }
++
++  @media (forced-colors: none) and (prefers-contrast: no-preference) {
++    [data-component="text-part"] [data-component="markdown"] {
++      :is(h1, h2, h3, h4, h5, h6) {
++        color: light-dark(
++          color-mix(in srgb, var(--v2-purple-700) 65%, var(--v2-pink-900)),
++          color-mix(in srgb, var(--v2-purple-400) 65%, var(--v2-pink-300))
++        );
++      }
++
++      :is(strong, b):not(a *) {
++        color: light-dark(var(--v2-cyan-900), var(--v2-cyan-400));
++      }
++    }
++
++    [data-component="collapsed-tool-group"] [data-slot="context-tool-group-prefix"]:first-child,
++    [data-timeline="next"] [data-component="context-tool-group-trigger"]
++      [data-slot="context-tool-group-verb"]:not([data-component="reasoning-part"] *) {
++      color: light-dark(
++        color-mix(in srgb, var(--v2-pink-900) 65%, var(--v2-purple-800)),
++        color-mix(in srgb, var(--v2-pink-400) 65%, var(--v2-purple-400))
++      );
++    }
 +  }
 +
 +  [data-component="reasoning-part"] > [data-component="markdown"],

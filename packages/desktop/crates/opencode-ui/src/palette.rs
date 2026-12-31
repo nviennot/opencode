@@ -75,6 +75,9 @@ pub struct Pal {
     /// The timeline's selection (`quote-highlight.css`): `blue-1100` at 10% in light, `blue-400`
     /// at 25% in dark, the text keeping its colour.
     pub timeline_selection: Color,
+    pub reply_heading: Color,
+    pub reply_strong: Color,
+    pub activity_verb: Color,
     /// A cancelled background shell or subagent's notice: `yellow-900`, `state-fg-warning` in dark.
     pub cancelled: Color,
     pub avatar_fg: Color,
@@ -514,10 +517,18 @@ fn build(theme: usize, generation: u64, dark: bool, raised: bool, readable: bool
         operator: c(k!("syntax-operator")),
         regexp: t.try_color(k!("syntax-regexp")).unwrap_or(code_text_base),
     };
+    let forced = raised || is_contrast(theme);
     Pal {
         dark, theme, readable, generation, on_fill: Color::WHITE,
         // The contrast theme's highlights, also over any theme when the system asks for more contrast.
-        forced: raised || is_contrast(theme),
+        forced,
+        reply_heading: if forced { text } else {
+            pick(k!("purple-400"), k!("purple-700")).mix(pick(k!("pink-300"), k!("pink-900")), 0.35)
+        },
+        reply_strong: if forced { text } else { pick(k!("cyan-400"), k!("cyan-900")) },
+        activity_verb: if forced { c(k!("text-text-muted")) } else {
+            pick(k!("pink-400"), k!("pink-900")).mix(pick(k!("purple-400"), k!("purple-800")), 0.35)
+        },
         dim: if themed { c(k!("overlay-simple-overlay-scrim")) } else { Color::BLACK.alpha(if dark { 0.5 } else { 0.25 }) },
         switch_thumb: if dark { hex_or("#d9d9d9", Color::WHITE) } else { Color::WHITE },
         lift: if dark { text } else { Color::WHITE },
